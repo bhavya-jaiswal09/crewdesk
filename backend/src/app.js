@@ -2,8 +2,18 @@ require("dotenv").config()
 const express = require("express")
 const mongoose = require("mongoose")
 const { addOwner } = require("./Utils/AddOwner")
+const {AuthRouter} = require("./Routes/auth.routes")
+const cors = require("cors")
+const cookieParser = require("cookie-parser")
 const app = express()
 
+
+app.use(cors({
+    credential : true  // allowing browser to request cookies
+}))
+app.use(cookieParser())
+app.use(express.json())
+app.use("/api/auth", AuthRouter)
 
 mongoose.connect(process.env.DB_URL)
 .then(()=>{
@@ -19,4 +29,13 @@ mongoose.connect(process.env.DB_URL)
 })
 .catch((err)=>{
     console.log(err.message)
+})
+
+
+app.use((err,req, res, next) =>{
+    res
+    .status(err.status || 400) 
+    .json({
+        message : err.message
+    })
 })
