@@ -1,16 +1,16 @@
 const bcrypt = require("bcrypt")
 const { User } = require("../Models/User.schema")
 
-const addOwner = (password,name,email,)=>{
+const addUser = (password,name,email, role)=>{
     bcrypt.hash(password,10)
     .then((data)=>{
         User.create({
             name,
             email,
             password:data,
-            role : "owner"
+            role 
         })
     })
 }
 
-module.exports = {addOwner}
+module.exports = {addUser}

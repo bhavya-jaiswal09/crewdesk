@@ -1,10 +1,11 @@
 require("dotenv").config()
 const express = require("express")
 const mongoose = require("mongoose")
-const { addOwner } = require("./Utils/AddOwner")
+const { addUser } = require("./Utils/AddOwner")
 const {AuthRouter} = require("./Routes/auth.routes")
 const cors = require("cors")
 const cookieParser = require("cookie-parser")
+const { OwnerRouter } = require("./Routes/owner.routes")
 const app = express()
 
 
@@ -14,6 +15,7 @@ app.use(cors({
 app.use(cookieParser())
 app.use(express.json())
 app.use("/api/auth", AuthRouter)
+app.use("/api/owner",OwnerRouter)
 
 mongoose.connect(process.env.DB_URL)
 .then(()=>{
