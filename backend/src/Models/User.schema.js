@@ -38,7 +38,8 @@ const UserSchema = new mongoose.Schema({
         trim : true
     },
     organizationId : {
-        type : mongoose.Schema.Types.ObjectId
+        type : mongoose.Schema.Types.ObjectId,
+        ref : "organization"
     },
     teamId : {
         type : mongoose.Schema.Types.ObjectId
