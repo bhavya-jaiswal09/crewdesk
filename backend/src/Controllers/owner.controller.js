@@ -1,18 +1,21 @@
 const mongoose = require("mongoose")
 const {AppError} = require("../Utils/AppError")
 const {Organization} = require("../Models/Organization.schema")
+const validator = require("validator")
+const bcrypt = require("bcrypt")
+const { User } = require("../Models/User.schema")
 
 const createOrg = async(req,res)=>{
     const {name, isActive} = req.body
 
-    if(!name.trim() || name.trim().length > 100){
+    if(!name || !name.trim() || name.trim().length > 100){
         throw new AppError(400, "Invalid Name")
     }
 
     const createdOrg = await Organization.create({
         name,
         isActive,
-        createdBy : req.user_id
+        createdBy : req.user._id
     })
 
     res
@@ -98,6 +101,153 @@ const updateOrg = async(req,res)=>{
     })
 }
 
+
+
+const createAdmin = async(req,res)=>{
+    const {id} = req.params
+
+    if(!id || !mongoose.Types.ObjectId.isValid(id)){
+        throw new AppError(400,"Invalid Id") 
+    }
+
+    const {email,password,name} = req.body
+
+    if(!validator.isEmail(email)){
+        throw new AppError(400, `${email} is not a valid email`)
+    }
+
+    if(!validator.isStrongPassword(password)){
+        throw new AppError(400, `${password} is not a strong password`)
+    }
+
+    if(!name.trim() || name.trim().length > 20 || name.trim().length < 2){
+        throw new AppError(400,"Invalid name")
+    }
+
+    const foundOrg = await Organization.findById(id)
+
+    if(!foundOrg){
+        throw new AppError(404,"Organization does not exists")
+    }
+
+    const hashedPassword = await bcrypt.hash(password,10)
+
+    const createdAdmin = await User.create({
+        name,
+        password : hashedPassword,
+        email,
+        role : "admin",
+        organizationId : id,
+        isActive : foundOrg.isActive
+    })
+
+    res.status(201)
+    .json({
+        data : createdAdmin,
+        message : foundOrg.isActive ? `Admin created under org ${foundOrg.name}` : `Admin created under org ${foundOrg.name} which is currently INACTIVE`
+    })
+
+}
+
+const getAllAdmins = async(req,res)=>{
+    const {id} = req.params
+
+    if(!id || !mongoose.Types.ObjectId.isValid(id)){
+        throw new AppError(400,"Invalid Id")
+    }
+
+    const foundOrg = await Organization.findById(id)
+
+    if(!foundOrg){
+        throw new AppError(404,"Organization does not exist")
+    }
+
+    const foundAdmins = await User.find({
+        organizationId : foundOrg._id,
+        role : "admin"
+    })
+
+    res.status(200)
+    .json({
+        data : foundAdmins,
+        message : foundOrg.isActive ? `Organization ACTIVE` : `Organization INACTIVE`
+    })
+}
+
+const getAdminById = async(req,res)=>{
+    const {id} = req.params
+
+    if(!id || !mongoose.Types.ObjectId.isValid(id)){
+        throw new AppError(400,"Invalid Id")
+    }
+
+    const foundUser = await User.findById(id)
+
+    if(!foundUser){
+        throw new AppError(404, "User does not exists")
+    }
+
+    const foundOrg = await Organization.findById(foundUser.organizationId)
+
+    res.status(200)
+    .json({
+        data : foundUser,
+        message : foundOrg.isActive ? `Organization ACTIVE` : `Organization INACTIVE`
+    })
+}
+
+
+const activateAdmin = async(req,res)=>{
+    const {id} = req.params
+
+    if(!id || !mongoose.Types.ObjectId.isValid(id)){
+        throw new AppError(400,"Invalid Id")
+    }
+
+    const foundUser = await User.findById(id)
+
+    if(!foundUser){
+        throw new AppError(404,"User does not exists")
+    }
+
+    foundUser.isActive = true
+
+    await foundUser.save()
+
+    res.status(200)
+    .json({
+        message : `${foundUser.name} activated successfully`,
+        data : foundUser
+    })
+}
+
+
+const deactivateAdmin = async(req,res) =>{
+    const {id} = req.params
+
+    if(!id || !mongoose.Types.ObjectId.isValid(id)){
+        throw new AppError(400, "Invalid Id")
+    }
+
+    const foundUser = await User.findById(id)
+
+    if(!foundUser){
+        throw new AppError(404, "User does not exists")
+    }
+
+    foundUser.isActive = false
+
+    await foundUser.save()
+
+    res.status(200)
+    .json({
+        message : `${foundUser.name} deactivated successfully`,
+        data : foundUser
+    })
+}
+
+
+
 module.exports = {
-    createOrg, getAllOrgs, getOrgsById, deleteOrg, updateOrg
+    createOrg, getAllOrgs, getOrgsById, deleteOrg, updateOrg, createAdmin, getAllAdmins, getAdminById, activateAdmin, deactivateAdmin
 }
