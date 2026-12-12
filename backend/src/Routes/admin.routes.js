@@ -1,6 +1,6 @@
 const express = require("express")
 const { isLoggedIn, isOrganizationActive, authorize } = require("../Middlewares/index")
-const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById } = require("../Controllers/admin.controller")
+const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById, createEmployee, getAllEmployeesByTeamId, updateEmployee, deleteEmployee } = require("../Controllers/admin.controller")
 const router = express.Router()
 
 
@@ -43,6 +43,42 @@ router.patch(
     authorize("admin"),
     updateTeam
 )
+
+
+//   Admin APIs for employess
+
+router.post(
+    "/teams/:teamId/employees",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    createEmployee
+)
+
+router.get(
+    "/teams/:teamId/employees",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    getAllEmployeesByTeamId
+)
+
+router.patch(
+    "/employees/:employeeId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    updateEmployee
+)
+
+router.delete(
+    "/employees/:employeeId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    deleteEmployee
+)
+
 
 module.exports = {
     AdminRouter : router
