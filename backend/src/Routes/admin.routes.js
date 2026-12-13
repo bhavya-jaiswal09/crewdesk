@@ -1,6 +1,6 @@
 const express = require("express")
 const { isLoggedIn, isOrganizationActive, authorize } = require("../Middlewares/index")
-const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById, createEmployee, getAllEmployeesByTeamId, updateEmployee, deleteEmployee } = require("../Controllers/admin.controller")
+const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById, createEmployee, getAllEmployeesByTeamId, updateEmployee, deleteEmployee, createTask, getAllTasks, getTaskById, deleteTask, updateTask } = require("../Controllers/admin.controller")
 const router = express.Router()
 
 
@@ -77,6 +77,49 @@ router.delete(
     isOrganizationActive,
     authorize("admin"),
     deleteEmployee
+)
+
+
+// Admin Task APIs
+
+router.post(
+    "/task/employee/:employeeId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    createTask
+)
+
+router.get(
+    "/tasks",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    getAllTasks
+)
+
+router.get(
+    "/task/:taskId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    getTaskById
+)
+
+router.delete(
+    "/tasks/:taskId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    deleteTask
+)
+
+router.patch(
+    "/tasks/:taskId",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    updateTask
 )
 
 
