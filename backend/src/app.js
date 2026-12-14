@@ -7,6 +7,7 @@ const cors = require("cors")
 const cookieParser = require("cookie-parser")
 const { OwnerRouter } = require("./Routes/owner.routes")
 const { AdminRouter } = require("./Routes/admin.routes")
+const { EmployeeRouter } = require("./Routes/employee.routes")
 const app = express()
 
 
@@ -18,6 +19,7 @@ app.use(express.json())
 app.use("/api/auth", AuthRouter)
 app.use("/api/owner",OwnerRouter)
 app.use("/api/admin", AdminRouter)
+app.use("/api/employee", EmployeeRouter)
 
 mongoose.connect(process.env.DB_URL)
 .then(()=>{
