@@ -1,3 +1,4 @@
 .env
 node_modules
 docs.md
+CREWDESK_FRONTEND_GUIDE.md

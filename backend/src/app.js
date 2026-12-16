@@ -8,6 +8,7 @@ const cookieParser = require("cookie-parser")
 const { OwnerRouter } = require("./Routes/owner.routes")
 const { AdminRouter } = require("./Routes/admin.routes")
 const { EmployeeRouter } = require("./Routes/employee.routes")
+const { AnalyticsRouter } = require("./Routes/analytics.routes")
 const app = express()
 
 
@@ -20,6 +21,7 @@ app.use("/api/auth", AuthRouter)
 app.use("/api/owner",OwnerRouter)
 app.use("/api/admin", AdminRouter)
 app.use("/api/employee", EmployeeRouter)
+app.use("/api/analytics", AnalyticsRouter)
 
 mongoose.connect(process.env.DB_URL)
 .then(()=>{
