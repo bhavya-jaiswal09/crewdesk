@@ -1,0 +1,111 @@
+﻿@import 'tailwindcss';
+@import './styles/landing.css';
+@import './styles/auth.css';
+
+@theme {
+  --color-brand-navy: #192649;
+  --color-brand-cream: #f5f3ed;
+  --color-brand-sand: #e9e4d9;
+}
+
+:root {
+  font-family: Inter, 'Segoe UI', sans-serif;
+  color: #23221e;
+  background: var(--paper);
+  font-synthesis: none;
+  --paper: var(--color-brand-cream);
+  --ink: #23221e;
+  --muted: #57564f;
+  --rule: #d9d5cb;
+  --accent: #2847a4;
+  --serif: Georgia, 'Times New Roman', serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+body {
+  min-width: 300px;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+.wrap {
+  width: min(1180px, calc(100% - 100px));
+  margin-inline: auto;
+}
+.brand {
+  font-size: 1.3rem;
+  font-weight: 750;
+  letter-spacing: -0.055em;
+}
+.brand > span {
+  width: 29px;
+  height: 29px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #fff;
+}
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: fit-content;
+  padding: 10px 13px;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  font-size: 0.88rem;
+  font-weight: 550;
+}
+.action svg {
+  flex: none;
+}
+.primary {
+  background: var(--ink);
+  color: #fff;
+}
+.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.secondary:hover {
+  background: #e6e2d8;
+}
+
+.section-label {
+  color: var(--muted);
+  font:
+    0.72rem/1.45 'IBM Plex Mono',
+    Consolas,
+    monospace;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 850px) {
+  .wrap {
+    width: calc(100% - 48px);
+  }
+}
+
+@media (max-width: 690px) {
+  .wrap {
+    width: calc(100% - 36px);
+  }
+}
