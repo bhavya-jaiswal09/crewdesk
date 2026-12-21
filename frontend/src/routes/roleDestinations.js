@@ -1,6 +1,13 @@
+export const ADMIN_PATHS = {
+  overview: '/admin/overview',
+  teams: '/admin/teams',
+  employees: '/admin/employees',
+  tasks: '/admin/tasks',
+}
+
 export const ROLE_DESTINATIONS = {
   owner: '/owner/overview',
-  admin: '/admin/teams',
+  admin: ADMIN_PATHS.overview,
   employee: '/employee/tasks',
 }
 

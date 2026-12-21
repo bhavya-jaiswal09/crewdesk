@@ -1,6 +1,7 @@
 import { useSelector } from 'react-redux'
 import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom'
 import {
+  ADMIN_PATHS,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -19,8 +20,13 @@ export default function ProtectedRoute() {
     (pathname === OWNER_ORGANIZATIONS_PATH ||
       matchPath(OWNER_ORGANIZATION_DETAILS_PATH, pathname))
 
+  const isAdminPage =
+    profile?.role === 'admin' &&
+    Object.values(ADMIN_PATHS).some((path) => matchPath(path, pathname))
+
   if (
     profile &&
+    !isAdminPage &&
     !isOwnerOrganizations &&
     pathname !== ROLE_DESTINATIONS[profile.role]
   ) {

@@ -1,5 +1,10 @@
 ﻿import { useEffect } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
+import AdminLayout from './layouts/AdminLayout'
+import AdminOverview from './pages/admin/AdminOverview'
+import TeamsPage from './pages/admin/TeamsPage'
+import EmployeesPage from './pages/admin/EmployeesPage'
+import TasksPage from './pages/admin/TasksPage'
 import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
 import SignupPage from './pages/SignupPage'
@@ -12,6 +17,7 @@ import OwnerLayout from './pages/owner/OwnerLayout'
 import ProtectedRoute from './routes/ProtectedRoute'
 import SessionRoutes from './routes/SessionRoutes'
 import {
+  ADMIN_PATHS,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -53,7 +59,12 @@ export default function App() {
               element={<OrganizationDetailsPage />}
             />
           </Route>
-          <Route path={ROLE_DESTINATIONS.admin} element={<WorkspacePage />} />
+          <Route element={<AdminLayout />}>
+            <Route path={ADMIN_PATHS.overview} element={<AdminOverview />} />
+            <Route path={ADMIN_PATHS.teams} element={<TeamsPage />} />
+            <Route path={ADMIN_PATHS.employees} element={<EmployeesPage />} />
+            <Route path={ADMIN_PATHS.tasks} element={<TasksPage />} />
+          </Route>
           <Route
             path={ROLE_DESTINATIONS.employee}
             element={<WorkspacePage />}
