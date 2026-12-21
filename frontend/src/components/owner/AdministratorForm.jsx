@@ -10,10 +10,15 @@ function creationError(error) {
   const { status, data } = error.response ?? {}
   const message = typeof data?.message === 'string' ? data.message : ''
 
-  if (message.includes('E11000')) return 'That email address is already in use.'
+  if (status === 409 || message.includes('E11000'))
+    return 'That email address is already in use.'
   // Some backend validation messages echo the credential that failed.
-  if (message.endsWith('is a strong password')) return PASSWORD_GUIDANCE
-  if (message.endsWith('is not a valid email'))
+  if (
+    message === 'Password does not meet strength requirements' ||
+    message.endsWith('is a strong password')
+  )
+    return PASSWORD_GUIDANCE
+  if (message === 'Invalid email' || message.endsWith('is not a valid email'))
     return 'Enter a valid email address.'
   if (/invalid name/i.test(message))
     return 'Enter a name between 2 and 20 characters.'

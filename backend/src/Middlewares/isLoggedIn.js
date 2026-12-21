@@ -3,6 +3,10 @@ const jwt = require("jsonwebtoken")
 const validator = require("validator")
 const { User } = require("../Models/User.schema")
 
+function assertAccountActive(user) {
+    if (user.isActive !== true) throw new AppError(403, "Account inactive")
+}
+
 const isLoggedIn = async(req,res,next)=>{
     const {token} = req.cookies
 
@@ -16,16 +20,18 @@ const isLoggedIn = async(req,res,next)=>{
 
     const originalObject = jwt.verify(token, process.env.JWT_SECRET)
 
-    const foundUser = await User.findById(originalObject._id).populate("organizationId")
+    const foundUser = await User.findById(originalObject._id)
 
     if(!foundUser){
         throw new AppError(404,"User not found")
     }
 
+    assertAccountActive(foundUser)
+    if (foundUser.role !== "owner") await foundUser.populate("organizationId")
     req.user = foundUser
     next()
 }
 
 module.exports = {
-    isLoggedIn
+    isLoggedIn, assertAccountActive
 }

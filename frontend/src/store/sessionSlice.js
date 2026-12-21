@@ -15,7 +15,7 @@ export const restoreSession = createAsyncThunk(
     try {
       return await getProfile()
     } catch (error) {
-      if ([400, 401, 404].includes(error.response?.status)) return null
+      if ([400, 401, 403, 404].includes(error.response?.status)) return null
       throw error
     }
   },
@@ -63,9 +63,14 @@ export const signIn = (credentials) => async (dispatch, getState) => {
   try {
     await logIn(credentials)
   } catch (error) {
-    const message = [400, 401, 404].includes(error.response?.status)
-      ? 'Check your email and password and try again.'
-      : 'CrewDesk couldn’t sign you in. Try again in a moment.'
+    const status = error.response?.status
+    let message = 'CrewDesk couldn’t sign you in. Try again in a moment.'
+    if (status === 403) {
+      message =
+        'This account or its organization is unavailable. Contact your administrator.'
+    } else if ([400, 401, 404].includes(status)) {
+      message = 'Check your email and password and try again.'
+    }
     dispatch(session.actions.signInFailed(message))
     return
   }

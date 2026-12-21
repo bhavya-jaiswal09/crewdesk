@@ -1,18 +1,14 @@
-const {AppError} = require('../Utils/AppError')
+const { AppError } = require("../Utils/AppError")
 
-const isOrganizationActive = (req,res,next) =>{
-    if(req.user.role == "owner"){
-        next()
-    }
-    else {
-        if(!req.user.organizationId.isActive){
-            throw new AppError(403,"organization Inactive")
-        }
-
-        next()
-    }
+function assertOrganizationActive(user) {
+    if (user.role === "owner") return
+    if (!user.organizationId?._id) throw new AppError(403, "Organization unavailable")
+    if (user.organizationId.isActive !== true) throw new AppError(403, "Organization inactive")
 }
 
-module.exports = {
-    isOrganizationActive
+function isOrganizationActive(req, res, next) {
+    assertOrganizationActive(req.user)
+    next()
 }
+
+module.exports = { isOrganizationActive, assertOrganizationActive }

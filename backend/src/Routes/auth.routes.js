@@ -3,18 +3,18 @@ const bcrypt = require("bcrypt")
 const jwt = require("jsonwebtoken")
 const { AppError } = require("../Utils/AppError")
 const { User } = require("../Models/User.schema")
-const { isLoggedIn } = require("../Middlewares/isLoggedIn")
+const { isLoggedIn, assertAccountActive } = require("../Middlewares/isLoggedIn")
+const { isOrganizationActive, assertOrganizationActive } = require("../Middlewares/isOrgActive")
 const router = express.Router()
 
 router.post("/login",async(req,res)=>{
-    const {email,password} = req.body
+    const {email,password} = req.body ?? {}
 
-    if(!email || !password){
-        //next(new AppError(400, "Email and password is required"))
+    if(typeof email !== "string" || !email.trim() || typeof password !== "string" || !password){
         throw new AppError(400,"Email and password is required")
     }
 
-    const foundUser = await User.findOne({email})
+    const foundUser = await User.findOne({email}).select("+password")
 
     if(!foundUser){
         throw new AppError(404, "User does not exist")
@@ -24,6 +24,10 @@ router.post("/login",async(req,res)=>{
     if(!isPasswordCorrect){
         throw new AppError(400, "Invalid Credential")
     }
+
+    assertAccountActive(foundUser)
+    if (foundUser.role !== "owner") await foundUser.populate("organizationId")
+    assertOrganizationActive(foundUser)
 
     const token = jwt.sign({_id : foundUser._id}, process.env.JWT_SECRET,{
         expiresIn : "1d"
@@ -52,7 +56,7 @@ router.post("/logout", (req,res)=>{
     })
 })
 
-router.get("/me",isLoggedIn, async(req,res)=>{
+router.get("/me",isLoggedIn,isOrganizationActive, async(req,res)=>{
 
     const {name,email, role, isActive} = req.user
     res.json({

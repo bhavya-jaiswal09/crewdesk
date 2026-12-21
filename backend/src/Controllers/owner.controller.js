@@ -4,6 +4,7 @@ const {Organization} = require("../Models/Organization.schema")
 const validator = require("validator")
 const bcrypt = require("bcrypt")
 const { User } = require("../Models/User.schema")
+const { safeUser, createManagedUser } = require("../Utils/managedUser")
 
 const createOrg = async(req,res)=>{
     const {name, isActive} = req.body
@@ -110,17 +111,17 @@ const createAdmin = async(req,res)=>{
         throw new AppError(400,"Invalid Id") 
     }
 
-    const {email,password,name} = req.body
+    const {email,password,name} = req.body ?? {}
 
-    if(!validator.isEmail(email)){
-        throw new AppError(400, `${email} is not a valid email`)
+    if(typeof email !== "string" || !validator.isEmail(email)){
+        throw new AppError(400, "Invalid email")
     }
 
-    if(!validator.isStrongPassword(password)){
-        throw new AppError(400, `${password} is not a strong password`)
+    if(typeof password !== "string" || !validator.isStrongPassword(password)){
+        throw new AppError(400, "Password does not meet strength requirements")
     }
 
-    if(!name.trim() || name.trim().length > 20 || name.trim().length < 2){
+    if(typeof name !== "string" || name.trim().length > 20 || name.trim().length < 2){
         throw new AppError(400,"Invalid name")
     }
 
@@ -132,7 +133,7 @@ const createAdmin = async(req,res)=>{
 
     const hashedPassword = await bcrypt.hash(password,10)
 
-    const createdAdmin = await User.create({
+    const createdAdmin = await createManagedUser({
         name,
         password : hashedPassword,
         email,
@@ -143,7 +144,7 @@ const createAdmin = async(req,res)=>{
 
     res.status(201)
     .json({
-        data : createdAdmin,
+        data : safeUser(createdAdmin),
         message : foundOrg.isActive ? `Admin created under org ${foundOrg.name}` : `Admin created under org ${foundOrg.name} which is currently INACTIVE`
     })
 
@@ -169,7 +170,7 @@ const getAllAdmins = async(req,res)=>{
 
     res.status(200)
     .json({
-        data : foundAdmins,
+        data : foundAdmins.map(safeUser),
         message : foundOrg.isActive ? `Organization ACTIVE` : `Organization INACTIVE`
     })
 }
@@ -181,7 +182,7 @@ const getAdminById = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const foundUser = await User.findById(id)
+    const foundUser = await User.findOne({ _id: id, role: "admin" })
 
     if(!foundUser){
         throw new AppError(404, "User does not exists")
@@ -189,9 +190,11 @@ const getAdminById = async(req,res)=>{
 
     const foundOrg = await Organization.findById(foundUser.organizationId)
 
+    if (!foundOrg) throw new AppError(404, "Organization does not exist")
+
     res.status(200)
     .json({
-        data : foundUser,
+        data : safeUser(foundUser),
         message : foundOrg.isActive ? `Organization ACTIVE` : `Organization INACTIVE`
     })
 }
@@ -204,7 +207,7 @@ const activateAdmin = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const foundUser = await User.findById(id)
+    const foundUser = await User.findOne({ _id: id, role: "admin" })
 
     if(!foundUser){
         throw new AppError(404,"User does not exists")
@@ -217,7 +220,7 @@ const activateAdmin = async(req,res)=>{
     res.status(200)
     .json({
         message : `${foundUser.name} activated successfully`,
-        data : foundUser
+        data : safeUser(foundUser)
     })
 }
 
@@ -229,7 +232,7 @@ const deactivateAdmin = async(req,res) =>{
         throw new AppError(400, "Invalid Id")
     }
 
-    const foundUser = await User.findById(id)
+    const foundUser = await User.findOne({ _id: id, role: "admin" })
 
     if(!foundUser){
         throw new AppError(404, "User does not exists")
@@ -242,7 +245,7 @@ const deactivateAdmin = async(req,res) =>{
     res.status(200)
     .json({
         message : `${foundUser.name} deactivated successfully`,
-        data : foundUser
+        data : safeUser(foundUser)
     })
 }
 

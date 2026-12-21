@@ -5,6 +5,12 @@ const validator = require("validator")
 const bcrypt = require("bcrypt")
 const {User} = require("../Models/User.schema")
 const {Task} = require("../Models/Task.schema")
+const { safeUser, createManagedUser } = require("../Utils/managedUser")
+
+const relationshipTransaction = {
+    readConcern: { level: "snapshot" },
+    writeConcern: { w: "majority" }
+}
 
 const addTeam = async(req,res) =>{
     const {name} = req.body
@@ -114,56 +120,66 @@ const updateTeam = async(req,res)=>{
 }
 
 
-const createEmployee = async(req,res)=>{
-    const {teamId} = req.params
-
-    if(!mongoose.Types.ObjectId.isValid(teamId)){
-        throw new AppError(400,"Invalid Id")
-    }
-
-    const foundTeam = await Team.findOne({
-        _id : teamId,
-        organizationId : req.user.organizationId._id
-    })
-
-    if(!foundTeam){
-        throw new AppError(404,"Team does not exists")
-    }
-
-    const {name, password, email} = req.body
-
-    if(!name.trim() || name.trim().length > 20 || name.trim().length < 2){
-        throw new AppError(400,"Invalid name")
-    }
-
-    if(!validator.isEmail(email)){
-        throw new AppError(400, "Invalid Email")
-    }
-
-    if(!validator.isStrongPassword(password)){
-        throw new AppError(400, "please enter a strong password")
-    }
-
-    const hashedPassword = await bcrypt.hash(password,10)
-
-    const createdEmployee = await User.create({
-        password : hashedPassword,
-        name,
-        email,
-        role : "employee",
-        organizationId : req.user.organizationId._id,
-        teamId : teamId
-    })
-
-    res
-    .status(201)
-    .json({
-        message : `Employee (${name}) created successfully`,
-        data : createdEmployee
-    })
-
+async function lockOrganizationTeam(teamId, organizationId, session, requireActive = true) {
+    if (!mongoose.isObjectIdOrHexString(teamId)) throw new AppError(400, "Invalid TeamId")
+    const team = await Team.findOneAndUpdate(
+        { _id: teamId, organizationId },
+        { $inc: { __v: 1 } },
+        { session, timestamps: false }
+    )
+    if (!team) throw new AppError(404, "Team not found")
+    if (requireActive && team.isActive !== true) throw new AppError(409, "Team is inactive")
+    return team
 }
 
+// Lock the employee document so team moves and task assignments cannot pass checks concurrently.
+function lockEmployee(scope, session) {
+    return User.findOneAndUpdate(scope, { $inc: { __v: 1 } }, { session, timestamps: false })
+}
+
+async function validateTaskAssignment(scope, teamId, session, { requireActive = true, keepHistory = false } = {}) {
+    const employee = await lockEmployee(scope, session)
+    if (!employee) throw new AppError(404, "Employee not found")
+    if (requireActive && employee.isActive !== true) throw new AppError(409, "Employee is inactive")
+
+    const team = await lockOrganizationTeam(teamId ?? employee.teamId, scope.organizationId, session, requireActive)
+    if (!keepHistory && !team._id.equals(employee.teamId)) {
+        throw new AppError(409, "Employee does not belong to the selected team")
+    }
+    return { employee, team }
+}
+
+const createEmployee = async (req, res) => {
+    const { teamId } = req.params
+    const organizationId = req.user.organizationId._id
+    const { name, password, email } = req.body ?? {}
+
+    if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 20) {
+        throw new AppError(400, "Invalid name")
+    }
+    if (typeof email !== "string" || !validator.isEmail(email)) throw new AppError(400, "Invalid Email")
+    if (typeof password !== "string" || !validator.isStrongPassword(password)) {
+        throw new AppError(400, "Please enter a strong password")
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10)
+    const createdEmployee = await mongoose.connection.transaction(async (session) => {
+        const team = await lockOrganizationTeam(teamId, organizationId, session)
+        return createManagedUser({
+            password: hashedPassword,
+            name,
+            email,
+            role: "employee",
+            organizationId,
+            teamId: team._id
+        }, session)
+    }, relationshipTransaction)
+
+    res.status(201).json({
+        message: "Employee (" + name + ") created successfully",
+        data: safeUser(createdEmployee)
+    })
+}
 
 const getAllEmployeesByTeamId = async(req,res)=>{
     const {teamId} = req.params
@@ -172,14 +188,14 @@ const getAllEmployeesByTeamId = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const allEmployees = await User.find({
-        teamId : teamId,
-        organizationId : req.user.organizationId._id
-    })
+    const organizationId = req.user.organizationId._id
+    const team = await Team.findOne({ _id: teamId, organizationId })
+    if (!team) throw new AppError(404, "Team not found")
+    const allEmployees = await User.find({ teamId, organizationId, role: "employee" })
 
     res.status(200)
     .json({
-        data : allEmployees
+        data : allEmployees.map(safeUser)
     })
 }
 
@@ -192,7 +208,8 @@ const deleteEmployee = async(req,res)=>{
 
     const foundEmployee = await User.findOne({
         _id : employeeId,
-        organizationId : req.user.organizationId._id
+        organizationId : req.user.organizationId._id,
+        role : "employee"
     })
 
     if(!foundEmployee){
@@ -209,26 +226,45 @@ const deleteEmployee = async(req,res)=>{
     })
 }
 
-const updateEmployee = async(req,res)=>{
-    const {employeeId} = req.params
+const updateEmployee = async (req, res) => {
+    const { employeeId } = req.params
+    if (!mongoose.isObjectIdOrHexString(employeeId)) throw new AppError(400, "Invalid Id")
 
-    if(!mongoose.Types.ObjectId.isValid(employeeId)){
-        throw new AppError(400,"Invalid Id")
+    const { teamId, isActive } = req.body ?? {}
+    if (isActive !== undefined && typeof isActive !== "boolean") throw new AppError(400, "Invalid account status")
+
+    const organizationId = req.user.organizationId._id
+    const scope = { _id: employeeId, organizationId, role: "employee" }
+    if (teamId === undefined) {
+        const employee = isActive === undefined
+            ? await User.findOne(scope)
+            : await User.findOneAndUpdate(scope, { isActive }, { runValidators: true, returnDocument: "after" })
+        if (!employee) throw new AppError(404, "Employee not found")
+        return res.status(200).json({ message: "User Updated", data: safeUser(employee) })
     }
 
-    const {teamId, isActive} = req.body
+    const employee = await mongoose.connection.transaction(async (session) => {
+        const current = await lockEmployee(scope, session)
+        if (!current) throw new AppError(404, "Employee not found")
 
-    const foundEmployee = await User.findOneAndUpdate({_id:employeeId, organizationId : req.user.organizationId._id},{teamId,isActive},{runValidators : true, returnDocument : "after"})
+        const moving = !current.teamId?.equals(teamId)
+        const team = await lockOrganizationTeam(teamId, organizationId, session, moving)
+        if (moving) {
+            const unfinishedTask = await Task.exists({
+                organizationId, assignedTo: current._id, status: { $ne: "completed" }
+            }).session(session)
+            if (unfinishedTask) throw new AppError(409, "Complete or reassign unfinished tasks before changing teams")
+        }
 
-    res
-    .status(200)
-    .json({
-    message : "User Updated",
-    data : foundEmployee
-})
+        const changes = {}
+        if (moving) changes.teamId = team._id
+        if (isActive !== undefined) changes.isActive = isActive
+        if (!moving && isActive === undefined) return current
+        return User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
+    }, relationshipTransaction)
+
+    res.status(200).json({ message: "User Updated", data: safeUser(employee) })
 }
-
-
 
 // admin APIs for Task
 
@@ -239,14 +275,7 @@ const createTask = async(req,res)=>{
         throw new AppError(400, "Invalid Id")
     }
 
-    const foundEmployee = await User.findOne({
-        _id : employeeId,
-        organizationId : req.user.organizationId._id
-    })
-
-    if(!foundEmployee){
-        throw new AppError(404, "Employee does not exists")
-    }
+    const organizationId = req.user.organizationId._id
 
     const {title, description, status, priority} = req.body
 
@@ -267,16 +296,21 @@ const createTask = async(req,res)=>{
         throw new AppError(400, "Invalid priority")
     }
 
-    const createdTask = await Task.create({
-        title,
-        description,
-        status,
-        priority,
-        organizationId : req.user.organizationId._id,
-        teamId : foundEmployee.teamId,
-        assignedTo : employeeId,
-        createdBy : req.user._id
-    })
+    const createdTask = await mongoose.connection.transaction(async (session) => {
+        const { employee, team } = await validateTaskAssignment(
+            { _id: employeeId, organizationId, role: "employee" }, undefined, session
+        )
+        return new Task({
+            title,
+            description,
+            status,
+            priority,
+            organizationId,
+            teamId : team._id,
+            assignedTo : employee._id,
+            createdBy : req.user._id
+        }).save({ session })
+    }, relationshipTransaction)
 
     res.status(201)
     .json({
@@ -388,22 +422,31 @@ const updateTask = async(req,res)=>{
     }
 
 
-    const updatedTask = await Task.findOneAndUpdate({
-        _id : taskId,
-        organizationId : req.user.organizationId._id
-    }, {
-        title,
-        description,
-        status,
-        priority,
-        teamId,
-        assignedTo
-    }, {
-        runValidators : true,
-        returnDocument : "after"
-    })
-    
+    const organizationId = req.user.organizationId._id
+    const scope = { _id: taskId, organizationId }
+    const updatedTask = await mongoose.connection.transaction(async (session) => {
+        const existingTask = await Task.findOne(scope).session(session)
+        if (!existingTask) throw new AppError(404, "Task not found")
 
+        const changingAssignment = !existingTask.assignedTo?.equals(assignedTo) || !existingTask.teamId?.equals(teamId)
+        const keepHistory = !changingAssignment && existingTask.status === "completed" && status.trim() === "completed"
+        const { employee, team } = await validateTaskAssignment(
+            { _id: assignedTo, organizationId, role: "employee" }, teamId, session,
+            { requireActive: changingAssignment, keepHistory }
+        )
+        return Task.findOneAndUpdate(scope, {
+            title,
+            description,
+            status,
+            priority,
+            teamId: team._id,
+            assignedTo: employee._id
+        }, {
+            runValidators : true,
+            returnDocument : "after",
+            session
+        })
+    }, relationshipTransaction)
 
     res
     .status(200)
