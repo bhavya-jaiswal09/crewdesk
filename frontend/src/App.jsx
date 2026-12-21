@@ -8,7 +8,9 @@ import TasksPage from './pages/admin/TasksPage'
 import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
 import SignupPage from './pages/SignupPage'
-import WorkspacePage from './pages/WorkspacePage'
+import EmployeeLayout from './layouts/EmployeeLayout'
+import EmployeeOverview from './pages/employee/EmployeeOverview'
+import MyTasksPage from './pages/employee/MyTasksPage'
 import NotFoundPage from './pages/NotFoundPage'
 import OrganizationDetailsPage from './pages/owner/OrganizationDetailsPage'
 import OrganizationsPage from './pages/owner/OrganizationsPage'
@@ -18,6 +20,7 @@ import ProtectedRoute from './routes/ProtectedRoute'
 import SessionRoutes from './routes/SessionRoutes'
 import {
   ADMIN_PATHS,
+  EMPLOYEE_PATHS,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -27,6 +30,8 @@ const PAGE_TITLES = {
   '/': 'Team and task management',
   '/login': 'Sign in',
   '/signup': 'Workspace access',
+  [EMPLOYEE_PATHS.overview]: 'My workspace',
+  [EMPLOYEE_PATHS.tasks]: 'My tasks',
 }
 
 export default function App() {
@@ -65,10 +70,13 @@ export default function App() {
             <Route path={ADMIN_PATHS.employees} element={<EmployeesPage />} />
             <Route path={ADMIN_PATHS.tasks} element={<TasksPage />} />
           </Route>
-          <Route
-            path={ROLE_DESTINATIONS.employee}
-            element={<WorkspacePage />}
-          />
+          <Route element={<EmployeeLayout />}>
+            <Route
+              path={EMPLOYEE_PATHS.overview}
+              element={<EmployeeOverview />}
+            />
+            <Route path={EMPLOYEE_PATHS.tasks} element={<MyTasksPage />} />
+          </Route>
         </Route>
       </Route>
 

@@ -5,10 +5,15 @@ export const ADMIN_PATHS = {
   tasks: '/admin/tasks',
 }
 
+export const EMPLOYEE_PATHS = {
+  overview: '/employee/overview',
+  tasks: '/employee/tasks',
+}
+
 export const ROLE_DESTINATIONS = {
   owner: '/owner/overview',
   admin: ADMIN_PATHS.overview,
-  employee: '/employee/tasks',
+  employee: EMPLOYEE_PATHS.overview,
 }
 
 export const OWNER_ORGANIZATIONS_PATH = '/owner/organizations'

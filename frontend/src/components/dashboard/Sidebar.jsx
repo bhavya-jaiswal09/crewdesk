@@ -10,7 +10,7 @@ export default function Sidebar({
   children,
 }) {
   return (
-    <aside className="flex h-full max-h-[calc(100svh-4.5rem)] flex-col gap-8 overflow-y-auto bg-brand-navy lg:max-h-none px-5 py-6 text-brand-cream [&_:focus-visible]:outline-blue-200!">
+    <aside className="flex h-full max-h-[calc(100svh-4.5rem)] flex-col gap-8 overflow-y-auto bg-brand-navy lg:max-h-none px-5 py-6 text-brand-cream **:focus-visible:outline-blue-200!">
       <Brand />
 
       <nav aria-labelledby="dashboard-nav-title">
