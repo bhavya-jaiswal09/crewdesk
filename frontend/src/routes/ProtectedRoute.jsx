@@ -1,6 +1,10 @@
 import { useSelector } from 'react-redux'
-import { Navigate, Outlet, useLocation } from 'react-router-dom'
-import { ROLE_DESTINATIONS } from './roleDestinations'
+import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom'
+import {
+  OWNER_ORGANIZATION_DETAILS_PATH,
+  OWNER_ORGANIZATIONS_PATH,
+  ROLE_DESTINATIONS,
+} from './roleDestinations'
 
 export default function ProtectedRoute() {
   const { pathname } = useLocation()
@@ -10,7 +14,16 @@ export default function ProtectedRoute() {
     return <Navigate replace to="/login" />
   }
 
-  if (profile && pathname !== ROLE_DESTINATIONS[profile.role]) {
+  const isOwnerOrganizations =
+    profile?.role === 'owner' &&
+    (pathname === OWNER_ORGANIZATIONS_PATH ||
+      matchPath(OWNER_ORGANIZATION_DETAILS_PATH, pathname))
+
+  if (
+    profile &&
+    !isOwnerOrganizations &&
+    pathname !== ROLE_DESTINATIONS[profile.role]
+  ) {
     return <Navigate replace to={ROLE_DESTINATIONS[profile.role]} />
   }
 

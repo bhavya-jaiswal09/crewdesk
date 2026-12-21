@@ -1,20 +1,14 @@
-import axios from 'axios'
-
-const api = axios.create({
-  baseURL: '/api/auth',
-  withCredentials: true,
-  timeout: 10000,
-})
+import api from './api'
 
 export async function fetchProfile() {
-  const { data } = await api.get('/me')
+  const { data } = await api.get('/auth/me')
   return data?.data
 }
 
 export async function logIn(credentials) {
-  await api.post('/login', credentials)
+  await api.post('/auth/login', credentials)
 }
 
 export async function logOut() {
-  await api.post('/logout')
+  await api.post('/auth/logout')
 }

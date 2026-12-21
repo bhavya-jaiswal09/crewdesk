@@ -20,10 +20,31 @@ export const restoreSession = createAsyncThunk(
     }
   },
   {
-    condition: (_, { getState }) =>
-      ['idle', 'unavailable'].includes(getState().session.status),
+    condition: (options, { getState }) => {
+      const { status, signingOut } = getState().session
+      return (
+        !signingOut &&
+        (['idle', 'unavailable'].includes(status) ||
+          (options?.recheck && status === 'authenticated'))
+      )
+    },
   },
 )
+
+export function recheckSession(error, dispatch) {
+  const { status, data } = error.response ?? {}
+  if (
+    status === 401 ||
+    status === 403 ||
+    (status === 400 &&
+      /^(please log in|please provide a valid token|jwt expired|jwt malformed|invalid signature|invalid token)$/i.test(
+        data?.message,
+      )) ||
+    (status === 404 && data?.message === 'User not found')
+  ) {
+    dispatch(restoreSession({ recheck: true }))
+  }
+}
 
 export const signOut = createAsyncThunk(
   'session/signOut',
@@ -83,10 +104,13 @@ const session = createSlice({
         state.error = ''
       })
       .addCase(restoreSession.fulfilled, (state, action) => {
+        if (state.status !== 'loading') return
         state.profile = action.payload
         state.status = action.payload ? 'authenticated' : 'guest'
       })
       .addCase(restoreSession.rejected, (state) => {
+        if (state.status !== 'loading') return
+        state.profile = null
         state.status = 'unavailable'
       })
       .addCase(signOut.pending, (state) => {
