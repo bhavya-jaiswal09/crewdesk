@@ -320,15 +320,29 @@ const createTask = async(req,res)=>{
 }
 
 
+async function addAssignedEmployeeNames(tasks, organizationId) {
+    const employeeIds = [...new Set(tasks.map(task => task.assignedTo?.toString()).filter(Boolean))]
+    const employees = employeeIds.length ? await User.find({
+        _id: { $in: employeeIds },
+        organizationId,
+        role: "employee"
+    }).select("_id name").lean() : []
+    const namesById = new Map(employees.map(employee => [String(employee._id), employee.name]))
+
+    return tasks.map(task => ({
+        ...task,
+        assignedEmployeeName: namesById.get(task.assignedTo?.toString()) ?? null
+    }))
+}
+
 const getAllTasks = async(req,res) =>{
-    const allTasks = await Task.find({
-        organizationId : req.user.organizationId._id
-    })
+    const organizationId = req.user.organizationId._id
+    const allTasks = await Task.find({ organizationId }).lean()
 
     res
     .status(200)
     .json({
-        data : allTasks
+        data : await addAssignedEmployeeNames(allTasks, organizationId)
     })
 }
 
@@ -340,16 +354,18 @@ const getTaskById = async(req,res)=>{
         throw new AppError(400, "Invalid ID")
     }
 
+    const organizationId = req.user.organizationId._id
     const foundTask = await Task.findOne({
         _id : taskId,
-        organizationId : req.user.organizationId._id
-    })
+        organizationId
+    }).lean()
+    const [task = null] = await addAssignedEmployeeNames(foundTask ? [foundTask] : [], organizationId)
 
 
     res
     .status(200)
     .json({
-        data : foundTask
+        data : task
     })
 }
 

@@ -41,7 +41,6 @@ export default function TaskForm({
   teams,
   teamName,
   employeeName,
-  onEmployeesLoaded,
   onSave,
   onClose,
 }) {
@@ -73,7 +72,6 @@ export default function TaskForm({
         const employees = await fetchEmployees(teamId, controller.signal)
         if (controller.signal.aborted) return
         setResult({ teamId, employees })
-        onEmployeesLoaded(employees)
       } catch (requestError) {
         if (controller.signal.aborted) return
         setResult({ teamId, error: true })
@@ -83,7 +81,7 @@ export default function TaskForm({
 
     loadEmployees()
     return () => controller.abort()
-  }, [changeAssignment, teamId, attempt, dispatch, onEmployeesLoaded])
+  }, [changeAssignment, teamId, attempt, dispatch])
 
   async function handleSubmit(event) {
     event.preventDefault()

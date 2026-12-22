@@ -106,6 +106,88 @@ test("role gates deny unauthorized roles and allow the expected role", () => {
     assert.doesNotThrow(() => authorize("owner")({ user: platformOwner }, response(), next))
 })
 
+test("admin task reads resolve assignee names only within the organization", async (t) => {
+    const users = [
+        { ...employeeA, name: "Transferred", teamId: secondTeam._id, password: "private" },
+        { ...employeeA, _id: id(), name: "Inactive", isActive: false },
+        { ...employeeB, name: "Other organization" },
+        { ...adminA, name: "Administrator" }
+    ]
+    const taskFor = (assignedTo, organizationId = orgA._id) => ({
+        _id: id(), organizationId, teamId: activeTeam._id, status: "completed", assignedTo
+    })
+    const tasks = [
+        ...users.map(user => taskFor(user._id)),
+        taskFor(id()),
+        taskFor(undefined),
+        taskFor(employeeB._id, orgB._id)
+    ]
+    delete tasks[5].assignedTo
+    t.mock.method(Task, "find", scope => ({ lean: async () => tasks.filter(task => matches(task, scope)) }))
+    t.mock.method(Task, "findOne", scope => ({ lean: async () => tasks.find(task => matches(task, scope)) ?? null }))
+    const findUsers = t.mock.method(User, "find", ({ _id, ...scope }) => {
+        assert.deepEqual(scope, { organizationId: orgA._id, role: "employee" })
+        return {
+            select(fields) {
+                assert.equal(fields, "_id name")
+                return { lean: async () => users
+                    .filter(user => _id.$in.includes(String(user._id)) && matches(user, scope))
+                    .map(({ _id, name }) => ({ _id, name })) }
+            }
+        }
+    })
+    const expected = tasks.slice(0, -1).map((task, index) => ({
+        ...task, assignedEmployeeName: ["Transferred", "Inactive"][index] ?? null
+    }))
+    const list = response()
+    await admin.getAllTasks({ user: adminA }, list)
+    assert.deepEqual(list.body.data, expected)
+    assert.equal(findUsers.mock.callCount(), 1)
+
+    for (const task of [...expected, tasks.at(-1)]) {
+        const detail = response()
+        await admin.getTaskById({ user: adminA, params: { taskId: String(task._id) } }, detail)
+        assert.deepEqual(detail.body.data, task.organizationId === orgA._id ? task : null)
+    }
+
+    const first = { ...employeeA, name: "First assignee" }
+    const second = { ...employeeA, _id: id(), name: "Second assignee" }
+    users.splice(0, 1, first, second)
+    t.mock.method(mongoose.connection, "transaction", async callback => callback({}))
+    t.mock.method(User, "findOneAndUpdate", async scope => users.find(user => matches(user, scope)))
+    t.mock.method(Team, "findOneAndUpdate", async () => activeTeam)
+    t.mock.method(Task.prototype, "save", async function() {
+        await this.validate()
+        tasks.push(this.toObject())
+        return this
+    })
+    const findTask = scope => tasks.find(task => matches(task, scope))
+    t.mock.method(Task, "findOne", scope => ({
+        session: async () => findTask(scope),
+        lean: async () => findTask(scope) ?? null
+    }))
+    t.mock.method(Task, "findOneAndUpdate", async (scope, fields) => Object.assign(findTask(scope), fields))
+
+    const body = { title: "New task", description: "Fixture work", status: "todo", priority: "medium" }
+    const created = response()
+    await admin.createTask({ user: adminA, params: { employeeId: String(first._id) }, body }, created)
+    const taskId = String(created.body.data._id)
+    async function assertListAssignee(assignee) {
+        const freshList = response()
+        await admin.getAllTasks({ user: adminA }, freshList)
+        const task = freshList.body.data.find(task => String(task._id) === taskId)
+        assert.equal(String(task.assignedTo), String(assignee._id))
+        assert.equal(task.assignedEmployeeName, assignee.name)
+    }
+    await assertListAssignee(first)
+    await assertListAssignee(first) // A fresh request after reload.
+    await admin.updateTask({
+        user: adminA, params: { taskId },
+        body: { ...body, assignedTo: String(second._id), teamId: String(activeTeam._id) }
+    }, response())
+    await assertListAssignee(second)
+})
+
 test("employee task reads and status writes require the same employee and organization", async (t) => {
     const own = { _id: id(), organizationId: orgA._id, assignedTo: employeeA._id, status: "todo" }
     const tasks = [

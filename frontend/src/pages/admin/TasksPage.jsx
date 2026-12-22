@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import Modal from '../../components/common/Modal'
 import TaskDetails from '../../components/admin/TaskDetails'
@@ -14,6 +14,12 @@ import {
 } from '../../services/adminService'
 import { recheckSession } from '../../store/sessionSlice'
 
+function employeeName(task) {
+  return task?.assignedTo
+    ? (task.assignedEmployeeName ?? 'Name unavailable')
+    : 'Unassigned'
+}
+
 export default function TasksPage() {
   const dispatch = useDispatch()
   const [tasks, setTasks] = useState(null)
@@ -22,7 +28,6 @@ export default function TasksPage() {
   const [teams, setTeams] = useState(null)
   const [teamError, setTeamError] = useState(false)
   const [teamAttempt, setTeamAttempt] = useState(0)
-  const [employeeNames, setEmployeeNames] = useState({})
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState('')
   const [deletePending, setDeletePending] = useState(false)
@@ -61,19 +66,8 @@ export default function TasksPage() {
     return () => controller.abort()
   }, [teamAttempt, dispatch])
 
-  const rememberEmployees = useCallback((employees) => {
-    setEmployeeNames((current) => ({
-      ...current,
-      ...Object.fromEntries(employees.map(({ _id, name }) => [_id, name])),
-    }))
-  }, [])
-
   function teamName(id) {
     return teams?.find((team) => team._id === id)?.name ?? 'Team unavailable'
-  }
-
-  function employeeName(id) {
-    return id ? (employeeNames[id] ?? 'Name unavailable') : 'Unassigned'
   }
 
   function reloadTasks() {
@@ -216,9 +210,7 @@ export default function TasksPage() {
         <TaskDetails
           task={currentTask}
           teamName={teamName(currentTask.teamId)}
-          employeeName={employeeName(currentTask.assignedTo)}
-          employeeKnown={Boolean(employeeNames[currentTask.assignedTo])}
-          onEmployeesLoaded={rememberEmployees}
+          employeeName={employeeName(currentTask)}
           onClose={() => setDialog(null)}
         />
       )}
@@ -227,8 +219,7 @@ export default function TasksPage() {
           task={currentTask}
           teams={teams ?? []}
           teamName={teamName(currentTask?.teamId)}
-          employeeName={employeeName(currentTask?.assignedTo)}
-          onEmployeesLoaded={rememberEmployees}
+          employeeName={employeeName(currentTask)}
           onSave={saveTask}
           onClose={() => setDialog(null)}
         />

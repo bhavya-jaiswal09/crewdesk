@@ -1,11 +1,5 @@
-import { useEffect } from 'react'
-import { useDispatch } from 'react-redux'
 import Modal from '../common/Modal'
-import {
-  fetchEmployees,
-  TASK_PRIORITY_LABELS,
-} from '../../services/adminService'
-import { recheckSession } from '../../store/sessionSlice'
+import { TASK_PRIORITY_LABELS } from '../../services/adminService'
 import TaskStatus from './TaskStatus'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
@@ -24,29 +18,8 @@ export default function TaskDetails({
   task,
   teamName,
   employeeName,
-  employeeKnown,
-  onEmployeesLoaded,
   onClose,
 }) {
-  const dispatch = useDispatch()
-
-  useEffect(() => {
-    if (!task.assignedTo || !task.teamId || employeeKnown) return
-    const controller = new AbortController()
-
-    async function loadEmployeeNames() {
-      try {
-        const employees = await fetchEmployees(task.teamId, controller.signal)
-        if (!controller.signal.aborted) onEmployeesLoaded(employees)
-      } catch (error) {
-        if (!controller.signal.aborted) recheckSession(error, dispatch)
-      }
-    }
-
-    loadEmployeeNames()
-    return () => controller.abort()
-  }, [task.assignedTo, task.teamId, employeeKnown, onEmployeesLoaded, dispatch])
-
   return (
     <Modal title={task.title} onClose={onClose}>
       <p className="mb-5 wrap-anywhere whitespace-pre-wrap text-sm">

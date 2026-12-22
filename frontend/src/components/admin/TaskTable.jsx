@@ -45,7 +45,7 @@ export default function TaskTable({ tasks, teamName, employeeName, onAction }) {
                 {teamName(task.teamId)}
               </td>
               <td className="max-w-44 wrap-anywhere px-4 py-4">
-                {employeeName(task.assignedTo)}
+                {employeeName(task)}
               </td>
               <td className="px-4 py-4">
                 <TaskStatus status={task.status} />
