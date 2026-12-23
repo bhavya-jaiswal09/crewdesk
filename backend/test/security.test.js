@@ -142,6 +142,7 @@ test("admin task reads resolve assignee names only within the organization", asy
     const list = response()
     await admin.getAllTasks({ user: adminA }, list)
     assert.deepEqual(list.body.data, expected)
+    assert.deepEqual(Object.keys(list.body), ["data"])
     assert.equal(findUsers.mock.callCount(), 1)
 
     for (const task of [...expected, tasks.at(-1)]) {
@@ -186,6 +187,111 @@ test("admin task reads resolve assignee names only within the organization", asy
         body: { ...body, assignedTo: String(second._id), teamId: String(activeTeam._id) }
     }, response())
     await assertListAssignee(second)
+})
+
+test("admin task pagination uses the same tenant and filters for rows and totals", async (t) => {
+    const task = {
+        _id: id(), organizationId: orgA._id, teamId: activeTeam._id,
+        assignedTo: employeeA._id, status: "completed", priority: "high", title: "Release [A]"
+    }
+    const tasks = [
+        task,
+        { ...task, _id: id(), title: "Zebra", description: "Release [a]" },
+        { ...task, _id: id(), organizationId: orgB._id },
+        { ...task, _id: id(), status: "todo" },
+        { ...task, _id: id(), priority: "low" },
+        { ...task, _id: id(), teamId: secondTeam._id },
+        { ...task, _id: id(), assignedTo: employeeB._id },
+        { ...task, _id: id(), title: "Release a" }
+    ]
+    const matchingTasks = ({ $or, ...scope }) => tasks.filter(row =>
+        matches(row, scope) && (!$or || $or.some(condition =>
+            Object.entries(condition).some(([field, pattern]) => pattern.test(row[field] ?? ""))
+        ))
+    )
+    const count = t.mock.method(Task, "countDocuments", async scope => matchingTasks(scope).length)
+    const sorts = []
+    const find = t.mock.method(Task, "find", scope => {
+        let rows = matchingTasks(scope)
+        return {
+            sort(order) {
+                sorts.push(order)
+                rows.sort((a, b) => {
+                    for (const [key, direction] of Object.entries(order)) {
+                        const order = String(a[key]).localeCompare(String(b[key]))
+                        if (order) return order * direction
+                    }
+                    return 0
+                })
+                return this
+            },
+            skip(offset) { rows = rows.slice(offset); return this },
+            limit(limit) { rows = rows.slice(0, limit); return this },
+            async lean() { return rows }
+        }
+    })
+    const findUsers = t.mock.method(User, "find", scope => ({
+        select: () => ({ lean: async () => {
+            assert.deepEqual(scope, {
+                organizationId: orgA._id, role: "employee", _id: { $in: [String(employeeA._id)] }
+            })
+            return [{ _id: employeeA._id, name: "Transferred", teamId: secondTeam._id }]
+        } })
+    }))
+    const list = async query => {
+        const res = response()
+        await admin.getAllTasks({ user: adminA, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+    const filters = {
+        status: "completed", priority: "high", teamId: String(activeTeam._id),
+        assignedTo: String(employeeA._id), search: "  RELEASE [a]  ", organizationId: String(orgB._id)
+    }
+    const first = await list({ ...filters, limit: "1", sortBy: "title", sortOrder: "asc" })
+    assert.deepEqual(first.data, [{ ...task, assignedEmployeeName: "Transferred" }])
+    assert.deepEqual(first.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    assert.deepEqual(find.mock.calls[0].arguments, count.mock.calls[0].arguments)
+    assert.equal((await list({ ...filters, page: "2", limit: "1", sortBy: "title", sortOrder: "asc" })).data[0].title, "Zebra")
+    assert.equal((await list({ ...filters, page: "1", sortBy: "title" })).data[0].title, "Zebra")
+    const defaults = await list({ ...filters, page: "1" })
+    assert.equal(defaults.pagination.limit, 10)
+    assert.deepEqual(defaults.data.map(row => row._id), [tasks[1]._id, task._id])
+    assert.deepEqual(sorts.at(-1), { createdAt: -1, _id: -1 })
+    assert.deepEqual((await list(filters)).data.map(row => row._id), [task._id, tasks[1]._id])
+    assert.equal((await list({ ...filters, limit: "100" })).pagination.limit, 100)
+    const lookups = findUsers.mock.callCount()
+    assert.deepEqual(await list({ ...filters, page: "3", limit: "1" }), {
+        data: [], pagination: {
+            page: 3, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: false, hasPreviousPage: true
+        }
+    })
+    assert.deepEqual(await list({ ...filters, page: "1", search: "missing" }), {
+        data: [], pagination: {
+            page: 1, limit: 10, totalItems: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false
+        }
+    })
+    assert.equal(findUsers.mock.callCount(), lookups)
+})
+
+test("admin task listing rejects malformed supported query parameters before querying", async (t) => {
+    const find = t.mock.method(Task, "find")
+    const count = t.mock.method(Task, "countDocuments")
+    for (const query of [
+        { page: "0" }, { page: "-1" }, { page: "1.5" }, { page: "1e2" },
+        { page: "9007199254740992" }, { page: "9007199254740991", limit: "100" },
+        { limit: "0" }, { limit: "101" }, { limit: "abc" }, { limit: "" },
+        { page: ["1", "2"] }, { "limit[]": "10" }, { "search[$regex]": "x" },
+        { search: "x".repeat(101) }, { status: { $ne: "completed" } },
+        { status: "done" }, { priority: "urgent" }, { teamId: "bad" },
+        { assignedTo: "" }, { sortBy: "organizationId" }, { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(admin.getAllTasks({ user: adminA, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
 })
 
 test("employee task reads and status writes require the same employee and organization", async (t) => {

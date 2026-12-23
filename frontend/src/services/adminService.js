@@ -93,6 +93,22 @@ export async function fetchTasks(signal) {
   return response.data
 }
 
+export async function fetchTaskPage(params, signal) {
+  const { data: response } = await api.get('/admin/tasks', { params, signal })
+  const pagination = response?.pagination
+  if (
+    !Array.isArray(response?.data) ||
+    !['page', 'limit', 'totalItems', 'totalPages'].every(
+      (key) => Number.isSafeInteger(pagination?.[key]),
+    ) ||
+    typeof pagination?.hasNextPage !== 'boolean' ||
+    typeof pagination?.hasPreviousPage !== 'boolean'
+  ) {
+    throw new Error('Invalid task page response')
+  }
+  return response
+}
+
 export async function createTask(employeeId, fields) {
   await api.post(
     `/admin/task/employee/${encodeURIComponent(employeeId)}`,

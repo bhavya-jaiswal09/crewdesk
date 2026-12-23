@@ -6,6 +6,7 @@ const bcrypt = require("bcrypt")
 const {User} = require("../Models/User.schema")
 const {Task} = require("../Models/Task.schema")
 const { safeUser, createManagedUser } = require("../Utils/managedUser")
+const { getPaginationParams, getPaginationMetadata } = require("../Utils/pagination")
 
 const relationshipTransaction = {
     readConcern: { level: "snapshot" },
@@ -335,14 +336,71 @@ async function addAssignedEmployeeNames(tasks, organizationId) {
     }))
 }
 
+const taskListParameters = new Set([
+    "page", "limit", "search", "status", "priority", "teamId", "assignedTo", "sortBy", "sortOrder"
+])
+const taskSortFields = new Set(["createdAt", "updatedAt", "title"])
+
 const getAllTasks = async(req,res) =>{
     const organizationId = req.user.organizationId._id
-    const allTasks = await Task.find({ organizationId }).lean()
+    const query = req.query ?? {}
+    for (const [key, value] of Object.entries(query)) {
+        // Express's simple query parser leaves bracket notation in the key.
+        const parameter = key.split("[")[0]
+        if (taskListParameters.has(parameter) && (key !== parameter || typeof value !== "string")) {
+            throw new AppError(400, parameter + " must be a single string")
+        }
+    }
 
-    res
-    .status(200)
-    .json({
-        data : await addAssignedEmployeeNames(allTasks, organizationId)
+    const scope = { organizationId }
+    for (const field of ["status", "priority"]) {
+        if (query[field] === undefined) continue
+        const values = Task.schema.path(field).enumValues
+        if (!values.includes(query[field])) {
+            throw new AppError(400, field + " must be one of: " + values.join(", "))
+        }
+        scope[field] = query[field]
+    }
+    for (const field of ["teamId", "assignedTo"]) {
+        if (query[field] === undefined) continue
+        if (!mongoose.isObjectIdOrHexString(query[field])) {
+            throw new AppError(400, field + " must be a valid ObjectId")
+        }
+        scope[field] = query[field]
+    }
+
+    const search = query.search?.trim()
+    if (search?.length > 100) throw new AppError(400, "search must be at most 100 characters")
+    if (search) {
+        const literal = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+        scope.$or = [{ title: literal }, { description: literal }]
+    }
+
+    const { paginated, page, limit, offset } = getPaginationParams(query)
+
+    const { sortBy = "createdAt", sortOrder = "desc" } = query
+    if (!taskSortFields.has(sortBy)) throw new AppError(400, "sortBy must be createdAt, updatedAt, or title")
+    if (sortOrder !== "asc" && sortOrder !== "desc") {
+        throw new AppError(400, "sortOrder must be asc or desc")
+    }
+
+    const tasksQuery = Task.find(scope)
+    if (paginated || query.sortBy !== undefined || query.sortOrder !== undefined) {
+        const direction = sortOrder === "asc" ? 1 : -1
+        tasksQuery.sort({ [sortBy]: direction, _id: direction })
+    }
+    if (!paginated) {
+        const tasks = await tasksQuery.lean()
+        return res.status(200).json({ data: await addAssignedEmployeeNames(tasks, organizationId) })
+    }
+
+    const [tasks, totalItems] = await Promise.all([
+        tasksQuery.skip(offset).limit(limit).lean(),
+        Task.countDocuments(scope)
+    ])
+    res.status(200).json({
+        data: await addAssignedEmployeeNames(tasks, organizationId),
+        pagination: getPaginationMetadata(page, limit, totalItems)
     })
 }
 

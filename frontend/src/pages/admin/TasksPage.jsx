@@ -8,11 +8,26 @@ import TaskTable from '../../components/admin/TaskTable'
 import {
   createTask,
   deleteTask,
-  fetchTasks,
+  fetchEmployees,
+  fetchTaskPage,
   fetchTeams,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
   updateTask,
 } from '../../services/adminService'
 import { recheckSession } from '../../store/sessionSlice'
+
+const SORT_OPTIONS = {
+  newest: ['Newest first', 'createdAt', 'desc'],
+  oldest: ['Oldest first', 'createdAt', 'asc'],
+  updated: ['Recently updated', 'updatedAt', 'desc'],
+  titleAsc: ['Title A–Z', 'title', 'asc'],
+  titleDesc: ['Title Z–A', 'title', 'desc'],
+}
+const DEFAULT_FILTERS = {
+  search: '', status: '', priority: '', teamId: '', assignedTo: '', sort: 'newest', page: 1, limit: 10,
+}
+const fieldClass = 'min-w-0 rounded border border-(--rule) bg-white px-3 py-2'
 
 function employeeName(task) {
   return task?.assignedTo
@@ -22,7 +37,12 @@ function employeeName(task) {
 
 export default function TasksPage() {
   const dispatch = useDispatch()
-  const [tasks, setTasks] = useState(null)
+  const [taskPage, setTaskPage] = useState(null)
+  const [filters, setFilters] = useState(DEFAULT_FILTERS)
+  const [searchInput, setSearchInput] = useState('')
+  const [employees, setEmployees] = useState(null)
+  const [employeeError, setEmployeeError] = useState(false)
+  const [employeeAttempt, setEmployeeAttempt] = useState(0)
   const [taskError, setTaskError] = useState(false)
   const [taskAttempt, setTaskAttempt] = useState(0)
   const [teams, setTeams] = useState(null)
@@ -33,13 +53,41 @@ export default function TasksPage() {
   const [deletePending, setDeletePending] = useState(false)
   const [deleteError, setDeleteError] = useState(false)
   const deleting = useRef(false)
+  const { search, teamId } = filters
+  const searchText = searchInput.trim()
 
   useEffect(() => {
+    if (searchText === search) return
+    const timer = setTimeout(() => {
+      setTaskPage(null)
+      setTaskError(false)
+      setFilters((current) => ({ ...current, search: searchText, page: 1 }))
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [searchText, search])
+
+  useEffect(() => {
+    if (searchText !== filters.search) return
     const controller = new AbortController()
+    const { sort, search, status, priority, teamId, assignedTo, page, limit } = filters
+    const [, sortBy, sortOrder] = SORT_OPTIONS[sort]
     async function loadTasks() {
       try {
-        const result = await fetchTasks(controller.signal)
-        if (!controller.signal.aborted) setTasks(result)
+        const result = await fetchTaskPage({
+          page, limit, sortBy, sortOrder,
+          search: search || undefined,
+          status: status || undefined,
+          priority: priority || undefined,
+          teamId: teamId || undefined,
+          assignedTo: assignedTo || undefined,
+        }, controller.signal)
+        if (controller.signal.aborted) return
+        const lastPage = Math.max(1, result.pagination.totalPages)
+        if (page > lastPage) {
+          setFilters((current) => ({ ...current, page: lastPage }))
+          return
+        }
+        setTaskPage(result)
       } catch (error) {
         if (controller.signal.aborted) return
         setTaskError(true)
@@ -48,7 +96,24 @@ export default function TasksPage() {
     }
     loadTasks()
     return () => controller.abort()
-  }, [taskAttempt, dispatch])
+  }, [filters, searchText, taskAttempt, dispatch])
+
+  useEffect(() => {
+    if (!teamId) return
+    const controller = new AbortController()
+    async function loadEmployees() {
+      try {
+        const result = await fetchEmployees(teamId, controller.signal)
+        if (!controller.signal.aborted) setEmployees(result)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setEmployeeError(true)
+        recheckSession(error, dispatch)
+      }
+    }
+    loadEmployees()
+    return () => controller.abort()
+  }, [teamId, employeeAttempt, dispatch])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -71,8 +136,30 @@ export default function TasksPage() {
   }
 
   function reloadTasks() {
+    setTaskPage(null)
     setTaskError(false)
     setTaskAttempt((current) => current + 1)
+  }
+
+  function changeFilters(changes) {
+    setTaskPage(null)
+    setTaskError(false)
+    setFilters((current) => ({ ...current, page: 1, ...changes }))
+  }
+
+  function changeTeam(nextTeamId) {
+    setEmployees(null)
+    setEmployeeError(false)
+    changeFilters({ teamId: nextTeamId, assignedTo: '' })
+  }
+
+  function resetFilters() {
+    setSearchInput('')
+    if (teamId) {
+      setEmployees(null)
+      setEmployeeError(false)
+    }
+    changeFilters(DEFAULT_FILTERS)
   }
 
   function openDialog(action, task) {
@@ -120,6 +207,13 @@ export default function TasksPage() {
 
   const activeTeamAvailable = teams?.some((team) => team.isActive)
   const currentTask = dialog?.task
+  const { data: tasks, pagination } = taskPage ?? {}
+  const waitingForSearch = searchText !== search
+  const hasFilters = Boolean(search || filters.status || filters.priority || teamId || filters.assignedTo)
+  const showPageDetails = !waitingForSearch && !taskError && Boolean(pagination)
+  const totalItems = pagination?.totalItems ?? 0
+  const firstRecord = totalItems ? (pagination.page - 1) * pagination.limit + 1 : 0
+  const lastRecord = totalItems ? Math.min(pagination.page * pagination.limit, totalItems) : 0
 
   return (
     <>
@@ -173,11 +267,100 @@ export default function TasksPage() {
         </p>
       ) : null}
 
+      <section className="mt-5 grid gap-4 rounded border border-(--rule) bg-white p-4" aria-label="Task filters">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">
+            Search tasks
+            <input
+              className={fieldClass}
+              type="search"
+              placeholder="Title or description"
+              maxLength={100}
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="action secondary"
+            disabled={!searchInput}
+            onClick={() => {
+              setSearchInput('')
+              changeFilters({ search: '' })
+            }}
+          >
+            Clear search
+          </button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <label className="grid gap-1 text-sm font-semibold">
+            Status
+            <select className={fieldClass} value={filters.status} onChange={(event) => changeFilters({ status: event.target.value })}>
+              <option value="">All statuses</option>
+              {Object.entries(TASK_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">
+            Priority
+            <select className={fieldClass} value={filters.priority} onChange={(event) => changeFilters({ priority: event.target.value })}>
+              <option value="">All priorities</option>
+              {Object.entries(TASK_PRIORITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">
+            Team
+            <select className={fieldClass} value={teamId} disabled={!teams} onChange={(event) => changeTeam(event.target.value)}>
+              <option value="">All teams</option>
+              {teams?.map((team) => (
+                <option key={team._id} value={team._id}>{team.name}{!team.isActive && ' (inactive)'}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">
+            Employee
+            <select
+              className={fieldClass}
+              value={filters.assignedTo}
+              disabled={!teamId || !employees?.length}
+              onChange={(event) => changeFilters({ assignedTo: event.target.value })}
+            >
+              <option value="">
+                {!teamId ? 'Select a team first' : employeeError ? 'Employees unavailable' :
+                  !employees ? 'Loading employees…' : !employees.length ? 'No employees on this team' : 'All employees'}
+              </option>
+              {employees?.map((employee) => (
+                <option key={employee._id} value={employee._id}>{employee.name}{!employee.isActive && ' (inactive)'}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">
+            Sort by
+            <select className={fieldClass} value={filters.sort} onChange={(event) => changeFilters({ sort: event.target.value })}>
+              {Object.entries(SORT_OPTIONS).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" className="action secondary" onClick={resetFilters}>Reset filters</button>
+          {employeeError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="form-error" role="alert">Could not load employees.</p>
+              <button type="button" className="action secondary" onClick={() => {
+                setEmployeeError(false)
+                setEmployeeAttempt((current) => current + 1)
+              }}>Retry employees</button>
+            </div>
+          )}
+        </div>
+      </section>
+
       <section
         className="mt-5 rounded border border-(--rule) bg-white"
         aria-label="Task listing"
       >
-        {taskError ? (
+        {waitingForSearch ? (
+          <p className="p-5 text-sm text-(--muted)" role="status">Searching tasks…</p>
+        ) : taskError ? (
           <div className="p-5">
             <p className="form-error" role="alert">
               Could not load tasks.
@@ -190,12 +373,14 @@ export default function TasksPage() {
               Retry tasks
             </button>
           </div>
-        ) : tasks === null ? (
+        ) : !tasks ? (
           <p className="p-5 text-sm text-(--muted)" role="status">
             Loading tasks…
           </p>
         ) : tasks.length === 0 ? (
-          <p className="p-5 text-sm text-(--muted)">No tasks yet.</p>
+          <p className="p-5 text-sm text-(--muted)">
+            {hasFilters ? 'No tasks match your filters.' : 'No tasks yet.'}
+          </p>
         ) : (
           <TaskTable
             tasks={tasks}
@@ -204,6 +389,29 @@ export default function TasksPage() {
             onAction={openDialog}
           />
         )}
+        <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-(--rule) p-4" aria-label="Task pagination">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            Tasks per page
+            <select className={fieldClass} value={filters.limit} onChange={(event) => changeFilters({ limit: Number(event.target.value) })}>
+              {[10, 20, 50].map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+            </select>
+          </label>
+          {showPageDetails && (
+            <p className="text-sm text-(--muted)" role="status">
+              {totalItems === 0
+                ? 'Showing 0 of 0 tasks'
+                : `Showing ${firstRecord}–${lastRecord} of ${totalItems} tasks · Page ${pagination.page} of ${pagination.totalPages}`}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" className="action secondary"
+              disabled={!showPageDetails || !totalItems || !pagination.hasPreviousPage}
+              onClick={() => changeFilters({ page: pagination.page - 1 })}>Previous</button>
+            <button type="button" className="action secondary"
+              disabled={!showPageDetails || !totalItems || !pagination.hasNextPage}
+              onClick={() => changeFilters({ page: pagination.page + 1 })}>Next</button>
+          </div>
+        </nav>
       </section>
 
       {dialog?.action === 'view' && (
