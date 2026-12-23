@@ -294,6 +294,90 @@ test("admin task listing rejects malformed supported query parameters before que
     assert.equal(count.mock.callCount(), 0)
 })
 
+test("employee task pages search and count only the authenticated employee's organization tasks", async (t) => {
+    const historical = {
+        _id: id(), organizationId: orgA._id, assignedTo: employeeA._id, teamId: activeTeam._id,
+        status: "completed", priority: "high", title: "Release [A]"
+    }
+    const tasks = [
+        historical,
+        { ...historical, _id: id(), title: "Checklist", description: "Release [A]" },
+        { ...historical, assignedTo: id() },
+        { ...historical, organizationId: orgB._id },
+        { ...historical, status: "todo" },
+        { ...historical, priority: "low" },
+        { ...historical, title: "Release A" }
+    ]
+    const matching = ({ $or, ...scope }) => tasks.filter(task =>
+        matches(task, scope) && (!$or || $or.some(condition =>
+            Object.entries(condition).some(([field, regex]) => regex.test(task[field] ?? ""))
+        ))
+    )
+    const find = t.mock.method(Task, "find", scope => {
+        const options = {}
+        return {
+            sort(order) { options.sort = order; return this },
+            skip(offset) { options.skip = offset; return this },
+            limit(limit) { options.limit = limit; return this },
+            then(resolve, reject) {
+                let rows = matching(scope)
+                if (options.sort) {
+                    rows.sort((a, b) => {
+                        for (const [field, direction] of Object.entries(options.sort)) {
+                            const comparison = String(a[field]).localeCompare(String(b[field]))
+                            if (comparison) return comparison * direction
+                        }
+                        return 0
+                    })
+                }
+                if (options.limit) rows = rows.slice(options.skip, options.skip + options.limit)
+                return Promise.resolve(rows).then(resolve, reject)
+            }
+        }
+    })
+    const count = t.mock.method(Task, "countDocuments", async scope => matching(scope).length)
+    const list = async query => {
+        const res = response()
+        await employee.getAllTasks({ user: { ...employeeA, teamId: secondTeam._id }, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+    const filters = {
+        search: "  RELEASE [a]  ", status: "completed", priority: "high",
+        assignedTo: String(employeeB._id), organizationId: String(orgB._id), teamId: String(secondTeam._id)
+    }
+    assert.deepEqual(await list(filters), { data: tasks.slice(0, 2) })
+    assert.equal(count.mock.callCount(), 0)
+    const first = await list({ ...filters, limit: "1" })
+    assert.deepEqual(first.data, [tasks[1]])
+    assert.deepEqual(first.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    assert.deepEqual(find.mock.calls[1].arguments, count.mock.calls[0].arguments)
+    const ascending = await list({ ...filters, page: "1", sortBy: "title", sortOrder: "asc" })
+    assert.equal(ascending.pagination.limit, 10)
+    assert.deepEqual(ascending.data, [tasks[1], historical])
+    const descending = await list({ ...filters, page: "2", limit: "1", sortBy: "title" })
+    assert.deepEqual(descending.data, [tasks[1]])
+    assert.deepEqual((await list({ ...filters, page: "3", limit: "1" })).data, [])
+    assert.equal((await list({ page: "1", search: "missing" })).pagination.totalItems, 0)
+})
+
+test("employee task listing rejects invalid supported query parameters before querying", async (t) => {
+    const find = t.mock.method(Task, "find")
+    const count = t.mock.method(Task, "countDocuments")
+    for (const query of [
+        { page: "0" }, { limit: "101" }, { page: "9007199254740991" },
+        { page: ["1", "2"] }, { "search[$regex]": "x" }, { search: "x".repeat(101) },
+        { status: { $ne: "completed" } }, { status: "done" }, { priority: "urgent" },
+        { sortBy: "organizationId" }, { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(employee.getAllTasks({ user: employeeA, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
+})
+
 test("employee task reads and status writes require the same employee and organization", async (t) => {
     const own = { _id: id(), organizationId: orgA._id, assignedTo: employeeA._id, status: "todo" }
     const tasks = [

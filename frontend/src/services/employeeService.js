@@ -8,6 +8,22 @@ export async function fetchEmployeeTasks(signal) {
   return response.data
 }
 
+export async function fetchEmployeeTaskPage(params, signal) {
+  const { data: response } = await api.get('/employee/tasks', { params, signal })
+  const pagination = response?.pagination
+  if (
+    !Array.isArray(response?.data) ||
+    !['page', 'limit', 'totalItems', 'totalPages'].every(
+      (key) => Number.isSafeInteger(pagination?.[key]),
+    ) ||
+    typeof pagination?.hasNextPage !== 'boolean' ||
+    typeof pagination?.hasPreviousPage !== 'boolean'
+  ) {
+    throw new Error('Invalid employee task page response')
+  }
+  return response
+}
+
 export async function fetchEmployeeTask(taskId, signal) {
   const { data: response } = await api.get(
     `/employee/tasks/${encodeURIComponent(taskId)}`,
