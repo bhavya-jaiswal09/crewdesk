@@ -11,6 +11,8 @@ const { assertOrganizationActive } = require("../src/Middlewares/isOrgActive")
 const { authorize } = require("../src/Middlewares/authorize")
 const { AuthRouter } = require("../src/Routes/auth.routes")
 const { AdminRouter } = require("../src/Routes/admin.routes")
+const { OwnerRouter } = require("../src/Routes/owner.routes")
+const { Organization } = require("../src/Models/Organization.schema")
 const admin = require("../src/Controllers/admin.controller")
 const owner = require("../src/Controllers/owner.controller")
 const employee = require("../src/Controllers/employee.controller")
@@ -538,6 +540,101 @@ test("administrator responses allowlist user fields and reject the wrong target 
         ...listRequest,
         body: { name: "Fixture Admin", email: "fixture-admin@example.test", password: rejectedPassword }
     }, response()), (error) => error.status === 400 && !error.message.includes(rejectedPassword))
+})
+
+test("organization listing keeps the Platform Owner route guards", async () => {
+    const route = OwnerRouter.stack.find(layer => layer.route?.path === "/" && layer.route.methods.get).route
+    const [authenticate, ownerOnly, handler] = route.stack.map(layer => layer.handle)
+    const next = () => {}
+    assert.equal(authenticate, isLoggedIn)
+    assert.equal(handler, owner.getAllOrgs)
+    await assert.rejects(authenticate({ cookies: {} }, response(), next), status(400))
+    for (const user of [adminA, employeeA]) {
+        assert.throws(() => ownerOnly({ user, query: { role: "owner" } }, response(), next), status(403))
+    }
+    assert.doesNotThrow(() => ownerOnly({ user: platformOwner }, response(), next))
+})
+
+test("organization listing preserves legacy reads and adds filtered page-based pagination", async (t) => {
+    const organizations = [
+        { _id: id(), name: "North [A]", isActive: true, createdBy: platformOwner._id, createdAt: 1, updatedAt: 2, __v: 0 },
+        { _id: id(), name: "North [A] Archive", isActive: false, createdAt: 1 },
+        { _id: id(), name: "North A", isActive: false, createdAt: 1 },
+        { _id: id(), name: "South", isActive: true, createdAt: 1 }
+    ]
+    const calls = []
+    t.mock.method(Organization.Query.prototype, "exec", async function () {
+        const { name, ...scope } = this.getFilter()
+        let rows = organizations.filter(organization =>
+            matches(organization, scope) && (!name || name.test(organization.name))
+        )
+        const { sort, skip, limit } = this.getOptions()
+        calls.push({ operation: this.op, filter: this.getFilter(), sort, skip, limit })
+        if (this.op === "countDocuments") return rows.length
+        if (sort) {
+            rows.sort((a, b) => {
+                for (const [field, direction] of Object.entries(sort)) {
+                    const comparison = String(a[field]).localeCompare(String(b[field]))
+                    if (comparison) return comparison * direction
+                }
+                return 0
+            })
+        }
+        return limit ? rows.slice(skip, skip + limit) : rows
+    })
+    const list = async query => {
+        const res = response()
+        await owner.getAllOrgs({ user: platformOwner, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+    assert.deepEqual(await list(), { data: organizations })
+    assert.deepEqual(await list({ limit: "2" }), { data: organizations.slice(0, 2) })
+    assert.deepEqual(await list({ skip: "0", limit: "2" }), { data: organizations.slice(0, 2) })
+    assert.deepEqual(await list({ skip: "1", limit: "2" }), { data: organizations.slice(2) })
+    assert.deepEqual(await list({ skip: "0", limit: "101" }), { data: organizations })
+    assert.ok(calls.every(call => call.operation === "find" && call.sort === undefined))
+    assert.deepEqual((await list({ search: "   ", isActive: "true" })).data, [organizations[0], organizations[3]])
+    assert.deepEqual(await list({ search: "  NORTH [a]  ", isActive: "false", skip: "0", limit: "2" }), { data: [organizations[1]] })
+    assert.deepEqual((await list({ sortBy: "name", sortOrder: "asc", search: "[A]" })).data, organizations.slice(0, 2))
+
+    const first = await list({ page: "1", limit: "1", search: "north [a]", role: "admin", organizationId: String(orgB._id) })
+    assert.deepEqual(first.data, [organizations[1]])
+    assert.deepEqual(first.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    const pageQueries = calls.slice(-2)
+    assert.deepEqual(pageQueries[0].filter, pageQueries[1].filter)
+    assert.deepEqual(pageQueries.find(call => call.operation === "find").sort, { createdAt: -1, _id: -1 })
+    const second = await list({ page: "2", limit: "1", search: "[A]" })
+    assert.deepEqual(second.data, [organizations[0]])
+    assert.equal(second.pagination.hasNextPage, false)
+    assert.equal((await list({ page: "1" })).pagination.limit, 10)
+    const beyond = await list({ page: "3", limit: "1", search: "[A]" })
+    assert.deepEqual(beyond.data, [])
+    assert.equal(beyond.pagination.totalItems, 2)
+    assert.equal(beyond.pagination.hasPreviousPage, true)
+    const empty = await list({ page: "1", search: "missing" })
+    assert.deepEqual(empty.data, [])
+    assert.equal(empty.pagination.totalPages, 0)
+})
+
+test("organization listing rejects invalid and ambiguous query parameters before querying", async (t) => {
+    const find = t.mock.method(Organization, "find")
+    const count = t.mock.method(Organization, "countDocuments")
+    for (const query of [
+        { page: "1", skip: "0", limit: "10" }, { page: "0" }, { page: "1", limit: "101" },
+        { skip: "1" }, { skip: "-1", limit: "10" }, { skip: "1.5", limit: "10" },
+        { skip: "9007199254740992", limit: "1" }, { skip: "9007199254740991", limit: "2" },
+        { limit: "0" }, { limit: "1e2" }, { limit: "9007199254740992" },
+        { page: ["1", "2"] }, { "skip[]": "0" }, { "search[$regex]": "x" },
+        { search: "x".repeat(101) }, { isActive: "1" }, { isActive: { $ne: false } },
+        { sortBy: "createdBy" }, { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(owner.getAllOrgs({ user: platformOwner, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
 })
 
 test("admin team listing keeps the existing access guards", () => {

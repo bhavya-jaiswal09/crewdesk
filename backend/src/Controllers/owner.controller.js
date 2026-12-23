@@ -5,6 +5,7 @@ const validator = require("validator")
 const bcrypt = require("bcrypt")
 const { User } = require("../Models/User.schema")
 const { safeUser, createManagedUser } = require("../Utils/managedUser")
+const { getPaginationParams, getPaginationMetadata } = require("../Utils/pagination")
 
 const createOrg = async(req,res)=>{
     const {name, isActive} = req.body
@@ -27,13 +28,79 @@ const createOrg = async(req,res)=>{
     })
 }
 
-const getAllOrgs = async(req,res)=>{
-    const {skip, limit} = req.query
-    const data = await Organization.find().limit(limit).skip(skip*limit)
+const organizationListParameters = new Set(["page", "skip", "limit", "search", "isActive", "sortBy", "sortOrder"])
+const organizationSortFields = new Set(["name", "createdAt", "updatedAt"])
 
-    res.status(200)
-    .json({
-        data
+function getLegacyOrganizationPagination(skip, limit) {
+    if (skip !== undefined && (!/^[0-9]+$/.test(skip) || !Number.isSafeInteger(Number(skip)))) {
+        throw new AppError(400, "skip must be a non-negative safe integer")
+    }
+    if (limit === undefined) {
+        if (skip !== undefined) throw new AppError(400, "limit is required with skip")
+        return { limit: undefined, offset: 0 }
+    }
+
+    const pageSize = Number(limit)
+    if (!/^[0-9]+$/.test(limit) || !Number.isSafeInteger(pageSize) || pageSize < 1) {
+        throw new AppError(400, "limit must be a positive safe integer")
+    }
+    // Legacy skip is a zero-based page index.
+    const offset = Number(skip ?? 0) * pageSize
+    if (!Number.isSafeInteger(offset)) throw new AppError(400, "skip and limit exceed the supported offset")
+    return { limit: pageSize, offset }
+}
+
+const getAllOrgs = async(req,res)=>{
+    const query = req.query ?? {}
+    for (const [key, value] of Object.entries(query)) {
+        // Express's simple query parser leaves bracket notation in the key.
+        const parameter = key.split("[")[0]
+        if (organizationListParameters.has(parameter) && (key !== parameter || typeof value !== "string")) {
+            throw new AppError(400, parameter + " must be a single string")
+        }
+    }
+
+    const scope = {}
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            throw new AppError(400, "isActive must be true or false")
+        }
+        scope.isActive = query.isActive === "true"
+    }
+
+    const search = query.search?.trim()
+    if (search?.length > 100) throw new AppError(400, "search must be at most 100 characters")
+    if (search) {
+        scope.name = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    }
+
+    const paginated = query.page !== undefined
+    if (paginated && query.skip !== undefined) throw new AppError(400, "page and skip cannot be combined")
+    const { page, limit, offset } = paginated
+        ? getPaginationParams(query)
+        : getLegacyOrganizationPagination(query.skip, query.limit)
+
+    const { sortBy = "createdAt", sortOrder = "desc" } = query
+    if (!organizationSortFields.has(sortBy)) throw new AppError(400, "sortBy must be name, createdAt, or updatedAt")
+    if (sortOrder !== "asc" && sortOrder !== "desc") {
+        throw new AppError(400, "sortOrder must be asc or desc")
+    }
+
+    const organizationsQuery = Organization.find(scope)
+    if (paginated || query.sortBy !== undefined || query.sortOrder !== undefined) {
+        const direction = sortOrder === "asc" ? 1 : -1
+        organizationsQuery.sort({ [sortBy]: direction, _id: direction })
+    }
+    if (limit !== undefined) organizationsQuery.skip(offset).limit(limit)
+    if (!paginated) return res.status(200).json({ data: await organizationsQuery })
+
+    const [data, totalItems] = await Promise.all([
+        organizationsQuery,
+        Organization.countDocuments(scope)
+    ])
+    res.status(200).json({
+        data,
+        pagination: getPaginationMetadata(page, limit, totalItems)
     })
 }
 
