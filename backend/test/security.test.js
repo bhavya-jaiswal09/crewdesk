@@ -10,6 +10,7 @@ const { isLoggedIn } = require("../src/Middlewares/isLoggedIn")
 const { assertOrganizationActive } = require("../src/Middlewares/isOrgActive")
 const { authorize } = require("../src/Middlewares/authorize")
 const { AuthRouter } = require("../src/Routes/auth.routes")
+const { AdminRouter } = require("../src/Routes/admin.routes")
 const admin = require("../src/Controllers/admin.controller")
 const owner = require("../src/Controllers/owner.controller")
 const employee = require("../src/Controllers/employee.controller")
@@ -537,6 +538,215 @@ test("administrator responses allowlist user fields and reject the wrong target 
         ...listRequest,
         body: { name: "Fixture Admin", email: "fixture-admin@example.test", password: rejectedPassword }
     }, response()), (error) => error.status === 400 && !error.message.includes(rejectedPassword))
+})
+
+test("admin team listing keeps the existing access guards", () => {
+    const route = AdminRouter.stack.find(layer => layer.route?.path === "/teams" && layer.route.methods.get).route
+    const [authenticate, activeOrganization, adminOnly, handler] = route.stack.map(layer => layer.handle)
+    assert.equal(authenticate, isLoggedIn)
+    assert.equal(handler, admin.getAllTeams)
+    const next = () => {}
+    assert.throws(() => activeOrganization({ user: { ...adminA, organizationId: { ...orgA, isActive: false } } }, response(), next), status(403))
+    assert.throws(() => adminOnly({ user: employeeA }, response(), next), status(403))
+    assert.throws(() => adminOnly({ user: platformOwner }, response(), next), status(403))
+})
+
+test("admin team listing preserves full reads and scopes filtered pages and totals", async (t) => {
+    const teams = [
+        { ...activeTeam, name: "Release [A]", createdAt: 1 },
+        { ...secondTeam, name: "Release [A] archive", isActive: false, createdAt: 1 },
+        { ...secondTeam, _id: id(), name: "Release A", isActive: false, createdAt: 1 },
+        { ...otherTeam, name: "Release [A]", isActive: false, createdAt: 1 }
+    ]
+    const calls = []
+    t.mock.method(Team.Query.prototype, "exec", async function () {
+        const { name, ...scope } = this.getFilter()
+        let rows = teams.filter(team => matches(team, scope) && (!name || name.test(team.name)))
+        const { sort, skip, limit } = this.getOptions()
+        calls.push({ operation: this.op, filter: this.getFilter(), sort })
+        if (this.op === "countDocuments") return rows.length
+        if (sort) {
+            rows.sort((a, b) => {
+                for (const [field, direction] of Object.entries(sort)) {
+                    const comparison = String(a[field]).localeCompare(String(b[field]))
+                    if (comparison) return comparison * direction
+                }
+                return 0
+            })
+        }
+        if (limit) rows = rows.slice(skip, skip + limit)
+        return rows
+    })
+    const list = async query => {
+        const res = response()
+        await admin.getAllTeams({ user: adminA, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+    assert.deepEqual(await list(), { data: teams.slice(0, 3) })
+    assert.deepEqual(calls, [{ operation: "find", filter: { organizationId: orgA._id }, sort: undefined }])
+    assert.deepEqual((await list({ isActive: "true", search: "   " })).data, [teams[0]])
+    assert.deepEqual((await list({ search: " RELEASE [a] ", isActive: "false", organizationId: String(orgB._id) })).data, [teams[1]])
+
+    const first = await list({ search: "[a]", limit: "1", sortBy: "name", sortOrder: "asc" })
+    assert.deepEqual(first.data, [teams[0]])
+    assert.deepEqual(first.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    const pageQueries = calls.slice(-2)
+    assert.deepEqual(pageQueries[0].filter, pageQueries[1].filter)
+    assert.deepEqual(pageQueries.find(call => call.operation === "find").sort, { name: 1, _id: 1 })
+    assert.deepEqual((await list({ page: "2", limit: "1", search: "[A]", sortBy: "name", sortOrder: "asc" })).data, [teams[1]])
+    const defaults = await list({ page: "1", organizationId: String(orgB._id) })
+    assert.equal(defaults.pagination.limit, 10)
+    assert.equal(defaults.pagination.totalItems, 3)
+    assert.deepEqual(defaults.data, teams.slice(0, 3).reverse())
+    assert.deepEqual(calls.slice(-2).find(call => call.operation === "find").sort, { createdAt: -1, _id: -1 })
+    const beyond = await list({ page: "4", limit: "1" })
+    assert.deepEqual(beyond.data, [])
+    assert.equal(beyond.pagination.totalItems, 3)
+    assert.equal(beyond.pagination.hasPreviousPage, true)
+    const empty = await list({ page: "1", search: "missing" })
+    assert.deepEqual(empty.data, [])
+    assert.equal(empty.pagination.totalPages, 0)
+})
+
+test("admin team listing rejects invalid supported parameters before querying", async (t) => {
+    const find = t.mock.method(Team, "find")
+    const count = t.mock.method(Team, "countDocuments")
+    for (const query of [
+        { page: "0" }, { limit: "101" }, { page: "9007199254740991" },
+        { page: ["1", "2"] }, { "search[$regex]": "x" }, { search: "x".repeat(101) },
+        { isActive: "1" }, { isActive: { $ne: false } }, { sortBy: "organizationId" },
+        { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(admin.getAllTeams({ user: adminA, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
+})
+
+test("organization-wide employee listing uses the existing admin route guards", () => {
+    const route = AdminRouter.stack.find(layer => layer.route?.path === "/employees").route
+    const [authenticate, activeOrganization, adminOnly, handler] = route.stack.map(layer => layer.handle)
+    assert.equal(route.methods.get, true)
+    assert.equal(authenticate, isLoggedIn)
+    assert.equal(handler, admin.getAllEmployees)
+    const next = () => {}
+    assert.throws(() => activeOrganization({ user: { ...adminA, organizationId: { ...orgA, isActive: false } } }, response(), next), status(403))
+    for (const user of [employeeA, platformOwner]) {
+        assert.throws(() => adminOnly({ user }, response(), next), status(403))
+    }
+    assert.doesNotThrow(() => adminOnly({ user: adminA }, response(), next))
+    assert.ok(AdminRouter.stack.some(layer => layer.route?.path === "/teams/:teamId/employees" && layer.route.methods.get))
+})
+
+test("organization-wide employee listing combines scoped filtering, sorting, pagination and team names", async (t) => {
+    const inactiveTeam = { ...activeTeam, _id: id(), name: "Archived", isActive: false }
+    const former = {
+        ...employeeA, teamId: inactiveTeam._id, isActive: false, name: "Sam [A]",
+        email: "sam@example.test", password: "private", token: "private", createdAt: 1, updatedAt: 2
+    }
+    const second = { ...former, _id: id(), name: "Zoe", email: "zoe+sam@example.test" }
+    const missingTeam = { ...former, _id: id(), name: "Sam A", email: "other@example.test", isActive: true, teamId: otherTeam._id }
+    const employees = [former, second, missingTeam, { ...former, organizationId: orgB },
+        { ...former, role: "admin" }, { ...former, role: "owner" }]
+    const matching = ({ $or, ...scope }) => employees.filter(employee =>
+        matches(employee, scope) && (!$or || $or.some(condition =>
+            Object.entries(condition).some(([field, pattern]) => pattern.test(employee[field]))
+        ))
+    )
+    const orders = []
+    const find = t.mock.method(User, "find", scope => {
+        let rows = matching(scope)
+        return {
+            select(fields) {
+                assert.equal(fields, "_id name email role organizationId teamId isActive createdAt updatedAt")
+                const keys = fields.split(" ")
+                rows = rows.map(row => Object.fromEntries(keys.map(key => [key, row[key]])))
+                return this
+            },
+            sort(order) {
+                orders.push(order)
+                rows.sort((a, b) => {
+                    for (const [field, direction] of Object.entries(order)) {
+                        const comparison = String(a[field]).localeCompare(String(b[field]))
+                        if (comparison) return comparison * direction
+                    }
+                    return 0
+                })
+                return this
+            },
+            skip(offset) { rows = rows.slice(offset); return this },
+            limit(limit) { rows = rows.slice(0, limit); return this },
+            async lean() { return rows }
+        }
+    })
+    const count = t.mock.method(User, "countDocuments", async scope => matching(scope).length)
+    const findTeams = t.mock.method(Team, "find", ({ _id, ...scope }) => ({
+        select(fields) {
+            assert.equal(fields, "_id name")
+            assert.deepEqual(scope, { organizationId: orgA._id })
+            return { lean: async () => [inactiveTeam, otherTeam]
+                .filter(team => _id.$in.includes(String(team._id)) && matches(team, scope))
+                .map(({ _id, name }) => ({ _id, name })) }
+        }
+    }))
+    const list = async query => {
+        const res = response()
+        await admin.getAllEmployees({ user: adminA, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+    const full = await list({ organizationId: String(orgB._id), role: "admin" })
+    assert.deepEqual(Object.keys(full), ["data"])
+    assert.deepEqual(full.data.map(row => row._id), [missingTeam._id, second._id, former._id])
+    assert.deepEqual(orders.at(-1), { createdAt: -1, _id: -1 })
+    assert.deepEqual(full.data.map(row => row.teamName), [null, "Archived", "Archived"])
+    assert.equal(full.data[2].teamId, inactiveTeam._id)
+    for (const row of full.data) {
+        assert.deepEqual(Object.keys(row), ["_id", "name", "email", "role", "organizationId",
+            "teamId", "isActive", "createdAt", "updatedAt", "teamName"])
+    }
+    assert.equal(count.mock.callCount(), 0)
+    assert.equal(findTeams.mock.callCount(), 1)
+    assert.deepEqual((await list({ isActive: "true" })).data.map(row => row._id), [missingTeam._id])
+    const filters = { teamId: String(inactiveTeam._id), isActive: "false", search: "  SAM  " }
+    const page = await list({ ...filters, limit: "1", sortBy: "name", sortOrder: "asc", role: "admin", organizationId: String(orgB._id) })
+    assert.equal(page.data[0]._id, former._id)
+    assert.deepEqual(page.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    assert.deepEqual(find.mock.calls[2].arguments, count.mock.calls[0].arguments)
+    assert.deepEqual(orders.at(-1), { name: 1, _id: 1 })
+    const defaults = await list({ page: "1", search: "sam [a]" })
+    assert.equal(defaults.pagination.limit, 10)
+    assert.deepEqual(defaults.data.map(row => row._id), [former._id])
+    assert.deepEqual((await list({ ...filters, sortBy: "name" })).data.map(row => row._id), [second._id, former._id])
+    const lookups = findTeams.mock.callCount()
+    const beyond = await list({ ...filters, page: "3", limit: "1" })
+    assert.deepEqual(beyond.data, [])
+    assert.equal(beyond.pagination.totalItems, 2)
+    assert.equal(beyond.pagination.hasPreviousPage, true)
+    const empty = await list({ page: "1", search: "missing" })
+    assert.deepEqual(empty.data, [])
+    assert.equal(empty.pagination.totalPages, 0)
+    assert.equal(findTeams.mock.callCount(), lookups)
+})
+
+test("organization-wide employee listing rejects invalid supported parameters before querying", async (t) => {
+    const find = t.mock.method(User, "find")
+    const count = t.mock.method(User, "countDocuments")
+    for (const query of [
+        { page: "0" }, { limit: "101" }, { page: "9007199254740991" },
+        { page: ["1", "2"] }, { "teamId[]": "x" }, { "search[$regex]": "x" },
+        { search: "x".repeat(101) }, { teamId: "invalid" }, { isActive: "1" },
+        { isActive: { $ne: false } }, { sortBy: "password" }, { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(admin.getAllEmployees({ user: adminA, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
 })
 
 test("employee creation, listing and update return only safe fields", async (t) => {

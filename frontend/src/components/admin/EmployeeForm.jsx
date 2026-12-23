@@ -59,7 +59,7 @@ export default function EmployeeForm({
   const selectsTeam = creating || transferring
   const title = titles[action]
   const defaultTeam =
-    creating && teams.some((team) => team._id === selectedTeam._id)
+    creating && selectedTeam && teams.some((team) => team._id === selectedTeam._id)
       ? selectedTeam._id
       : ''
 
@@ -123,7 +123,7 @@ export default function EmployeeForm({
             {transferring ? (
               <>
                 Transfer <strong>{employee.name}</strong> from{' '}
-                {selectedTeam.name}. Completed tasks stay with their original
+                {employee.teamName ?? 'the current team'}. Completed tasks stay with their original
                 team.
               </>
             ) : (

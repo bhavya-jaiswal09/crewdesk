@@ -5,7 +5,7 @@ import TeamDialog from '../../components/admin/TeamDialog'
 import {
   createTeam,
   deactivateTeam,
-  fetchTeams,
+  fetchAdminTeamPage,
   updateTeam,
 } from '../../services/adminService'
 import { recheckSession } from '../../store/sessionSlice'
@@ -17,6 +17,17 @@ const SUCCESS_MESSAGES = {
   deactivate: 'Team deactivated.',
   reactivate: 'Team reactivated.',
 }
+const SORT_OPTIONS = {
+  newest: ['Newest first', 'createdAt', 'desc'],
+  oldest: ['Oldest first', 'createdAt', 'asc'],
+  updated: ['Recently updated', 'updatedAt', 'desc'],
+  nameAsc: ['Name A–Z', 'name', 'asc'],
+  nameDesc: ['Name Z–A', 'name', 'desc'],
+}
+const DEFAULT_FILTERS = {
+  search: '', isActive: '', sort: 'newest', page: 1, limit: 10,
+}
+const fieldClass = 'min-w-0 rounded border border-(--rule) bg-white px-3 py-2'
 
 function formatDate(value) {
   if (!value) return 'Unavailable'
@@ -26,19 +37,49 @@ function formatDate(value) {
 
 export default function TeamsPage() {
   const dispatch = useDispatch()
-  const [teams, setTeams] = useState(null)
+  const [teamPage, setTeamPage] = useState(null)
+  const [filters, setFilters] = useState(DEFAULT_FILTERS)
+  const [searchInput, setSearchInput] = useState('')
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState('')
 
+  const searchText = searchInput.trim()
+  const searchTooLong = searchText.length > 100
+  const waitingForSearch = searchText !== filters.search
+
   useEffect(() => {
+    if (searchTooLong || !waitingForSearch) return
+    const timer = setTimeout(() => {
+      setTeamPage(null)
+      setError(false)
+      setFilters((current) => ({ ...current, search: searchText, page: 1 }))
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [searchText, searchTooLong, waitingForSearch])
+
+  useEffect(() => {
+    if (waitingForSearch) return
     const controller = new AbortController()
+    const { search, isActive, sort, page, limit } = filters
+    const [, sortBy, sortOrder] = SORT_OPTIONS[sort]
 
     async function loadTeams() {
       try {
-        const data = await fetchTeams(controller.signal)
-        if (!controller.signal.aborted) setTeams(data)
+        const result = await fetchAdminTeamPage({
+          page, limit, sortBy, sortOrder,
+          search: search || undefined,
+          isActive: isActive === '' ? undefined : isActive,
+        }, controller.signal)
+        if (controller.signal.aborted) return
+        const lastPage = Math.max(1, result.pagination.totalPages)
+        if (page > lastPage) {
+          setFilters((current) => ({ ...current, page: lastPage }))
+          return
+        }
+        setError(false)
+        setTeamPage(result)
       } catch (requestError) {
         if (controller.signal.aborted) return
         setError(true)
@@ -48,11 +89,18 @@ export default function TeamsPage() {
 
     loadTeams()
     return () => controller.abort()
-  }, [attempt, dispatch])
+  }, [filters, waitingForSearch, attempt, dispatch])
 
   function reloadTeams() {
+    setTeamPage(null)
     setError(false)
     setAttempt((current) => current + 1)
+  }
+
+  function changeFilters(changes) {
+    setTeamPage(null)
+    setError(false)
+    setFilters((current) => ({ ...current, page: 1, ...changes }))
   }
 
   function openDialog(action, team) {
@@ -75,6 +123,13 @@ export default function TeamsPage() {
     setNotice(SUCCESS_MESSAGES[action])
     reloadTeams()
   }
+
+  const { data: teams, pagination } = teamPage ?? {}
+  const hasFilters = Boolean(filters.search || filters.isActive)
+  const showPageDetails = !waitingForSearch && !error && Boolean(pagination)
+  const totalItems = pagination?.totalItems ?? 0
+  const firstRecord = totalItems ? (pagination.page - 1) * pagination.limit + 1 : 0
+  const lastRecord = totalItems ? Math.min(pagination.page * pagination.limit, totalItems) : 0
 
   return (
     <>
@@ -102,11 +157,61 @@ export default function TeamsPage() {
         </p>
       )}
 
+      <section className="mt-5 grid gap-4 rounded border border-(--rule) bg-white p-4" aria-label="Team filters">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">
+            Search teams
+            <input
+              className={fieldClass}
+              type="search"
+              placeholder="Team name"
+              value={searchInput}
+              aria-invalid={searchTooLong}
+              aria-describedby={searchTooLong ? 'team-search-error' : undefined}
+              onChange={(event) => setSearchInput(event.target.value)}
+            />
+          </label>
+          <button type="button" className="action secondary" disabled={!searchInput} onClick={() => {
+            setSearchInput('')
+            changeFilters({ search: '' })
+          }}>
+            Clear search
+          </button>
+        </div>
+        {searchTooLong && (
+          <p id="team-search-error" className="form-error" role="alert">
+            Search must be at most 100 characters after trimming.
+          </p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm font-semibold">
+            Status
+            <select className={fieldClass} value={filters.isActive} onChange={(event) => changeFilters({ isActive: event.target.value })}>
+              <option value="">All statuses</option>
+              <option value="true">Active</option>
+              <option value="false">Inactive</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">
+            Sort by
+            <select className={fieldClass} value={filters.sort} onChange={(event) => changeFilters({ sort: event.target.value })}>
+              {Object.entries(SORT_OPTIONS).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        <button type="button" className="action secondary" onClick={() => {
+          setSearchInput('')
+          changeFilters(DEFAULT_FILTERS)
+        }}>
+          Reset filters
+        </button>
+      </section>
+
       <section
         className="mt-5 rounded border border-(--rule) bg-white"
         aria-label="Team listing"
       >
-        {error ? (
+        {waitingForSearch ? null : error ? (
           <div className="p-5">
             <p role="alert" className="form-error">
               Could not load teams. Try again.
@@ -119,13 +224,13 @@ export default function TeamsPage() {
               Retry
             </button>
           </div>
-        ) : teams === null ? (
+        ) : !teams ? (
           <p role="status" className="p-5 text-sm text-(--muted)">
             Loading teams…
           </p>
         ) : teams.length === 0 ? (
           <p className="p-5 text-sm text-(--muted)">
-            No teams yet. Create a team to get started.
+            {hasFilters ? 'No teams match your filters.' : 'No teams yet. Create a team to get started.'}
           </p>
         ) : (
           <div
@@ -203,6 +308,29 @@ export default function TeamsPage() {
             </table>
           </div>
         )}
+        <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-(--rule) p-4" aria-label="Team pagination">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            Teams per page
+            <select className={fieldClass} value={filters.limit} onChange={(event) => changeFilters({ limit: Number(event.target.value) })}>
+              {[10, 20, 50].map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+            </select>
+          </label>
+          {showPageDetails && (
+            <p className="text-sm text-(--muted)" role="status">
+              {totalItems === 0
+                ? 'Showing 0 of 0 teams'
+                : `Showing ${firstRecord}–${lastRecord} of ${totalItems} teams · Page ${pagination.page} of ${pagination.totalPages}`}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" className="action secondary"
+              disabled={!showPageDetails || !totalItems || !pagination.hasPreviousPage}
+              onClick={() => changeFilters({ page: pagination.page - 1 })}>Previous</button>
+            <button type="button" className="action secondary"
+              disabled={!showPageDetails || !totalItems || !pagination.hasNextPage}
+              onClick={() => changeFilters({ page: pagination.page + 1 })}>Next</button>
+          </div>
+        </nav>
       </section>
 
       {dialog && (

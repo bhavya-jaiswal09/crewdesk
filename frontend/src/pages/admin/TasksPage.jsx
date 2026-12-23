@@ -9,6 +9,7 @@ import {
   createTask,
   deleteTask,
   fetchEmployees,
+  fetchOrganizationEmployees,
   fetchTaskPage,
   fetchTeams,
   TASK_PRIORITY_LABELS,
@@ -55,6 +56,8 @@ export default function TasksPage() {
   const deleting = useRef(false)
   const { search, teamId } = filters
   const searchText = searchInput.trim()
+  // Wait for new team options before sending an existing employee selection.
+  const checkingEmployee = Boolean(filters.assignedTo && !employees && !employeeError)
 
   useEffect(() => {
     if (searchText === search) return
@@ -67,7 +70,7 @@ export default function TasksPage() {
   }, [searchText, search])
 
   useEffect(() => {
-    if (searchText !== filters.search) return
+    if (searchText !== filters.search || checkingEmployee) return
     const controller = new AbortController()
     const { sort, search, status, priority, teamId, assignedTo, page, limit } = filters
     const [, sortBy, sortOrder] = SORT_OPTIONS[sort]
@@ -96,17 +99,28 @@ export default function TasksPage() {
     }
     loadTasks()
     return () => controller.abort()
-  }, [filters, searchText, taskAttempt, dispatch])
+  }, [filters, searchText, checkingEmployee, taskAttempt, dispatch])
 
   useEffect(() => {
-    if (!teamId) return
     const controller = new AbortController()
     async function loadEmployees() {
       try {
-        const result = await fetchEmployees(teamId, controller.signal)
-        if (!controller.signal.aborted) setEmployees(result)
+        const result = teamId
+          ? await fetchEmployees(teamId, controller.signal)
+          : await fetchOrganizationEmployees(controller.signal)
+        if (controller.signal.aborted) return
+        setFilters((current) => {
+          if (!current.assignedTo || result.some((employee) => employee._id === current.assignedTo)) {
+            return current
+          }
+          return { ...current, assignedTo: '', page: 1 }
+        })
+        setEmployees(result)
       } catch (error) {
         if (controller.signal.aborted) return
+        setFilters((current) => current.assignedTo
+          ? { ...current, assignedTo: '', page: 1 }
+          : current)
         setEmployeeError(true)
         recheckSession(error, dispatch)
       }
@@ -150,7 +164,7 @@ export default function TasksPage() {
   function changeTeam(nextTeamId) {
     setEmployees(null)
     setEmployeeError(false)
-    changeFilters({ teamId: nextTeamId, assignedTo: '' })
+    changeFilters({ teamId: nextTeamId })
   }
 
   function resetFilters() {
@@ -320,13 +334,12 @@ export default function TasksPage() {
             Employee
             <select
               className={fieldClass}
-              value={filters.assignedTo}
-              disabled={!teamId || !employees?.length}
+              value={employees ? filters.assignedTo : ''}
+              disabled={!employees?.length}
               onChange={(event) => changeFilters({ assignedTo: event.target.value })}
             >
               <option value="">
-                {!teamId ? 'Select a team first' : employeeError ? 'Employees unavailable' :
-                  !employees ? 'Loading employees…' : !employees.length ? 'No employees on this team' : 'All employees'}
+                {employeeError ? 'Employees unavailable' : !employees ? 'Loading employees…' : 'All employees'}
               </option>
               {employees?.map((employee) => (
                 <option key={employee._id} value={employee._id}>{employee.name}{!employee.isActive && ' (inactive)'}</option>

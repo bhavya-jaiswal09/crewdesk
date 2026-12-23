@@ -9,8 +9,7 @@ function formatDate(value) {
 
 export default function EmployeeTable({
   employees,
-  teamName,
-  canTransfer,
+  activeTeams,
   onAction,
 }) {
   return (
@@ -55,7 +54,9 @@ export default function EmployeeTable({
               <td className="max-w-64 wrap-anywhere px-4 py-4">
                 {employee.email}
               </td>
-              <td className="max-w-48 wrap-anywhere px-4 py-4">{teamName}</td>
+              <td className="max-w-48 wrap-anywhere px-4 py-4">
+                {employee.teamName ?? 'Team unavailable'}
+              </td>
               <td className="px-4 py-4">
                 <span className="inline-flex items-center gap-1.5">
                   <span
@@ -68,7 +69,7 @@ export default function EmployeeTable({
               <td className="px-4 py-4">{formatDate(employee.createdAt)}</td>
               <td className="px-4 py-4">
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {canTransfer && (
+                  {activeTeams.some((team) => team._id !== employee.teamId) && (
                     <button
                       type="button"
                       className="text-(--accent) underline underline-offset-4"

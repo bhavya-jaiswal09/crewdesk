@@ -33,13 +33,54 @@ const addTeam = async(req,res) =>{
     })
 }
 
-const getAllTeams = async(req,res) =>{
-    const organizationId = req.user.organizationId._id
-    const foundTeams = await Team.find({organizationId})
+const teamListParameters = new Set(["page", "limit", "search", "isActive", "sortBy", "sortOrder"])
+const teamSortFields = new Set(["name", "createdAt", "updatedAt"])
 
-    res.status(200)
-    .json({
-        data : foundTeams
+const getAllTeams = async(req,res) =>{
+    const query = req.query ?? {}
+    for (const [key, value] of Object.entries(query)) {
+        // Express's simple query parser leaves bracket notation in the key.
+        const parameter = key.split("[")[0]
+        if (teamListParameters.has(parameter) && (key !== parameter || typeof value !== "string")) {
+            throw new AppError(400, parameter + " must be a single string")
+        }
+    }
+
+    const scope = { organizationId: req.user.organizationId._id }
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            throw new AppError(400, "isActive must be true or false")
+        }
+        scope.isActive = query.isActive === "true"
+    }
+
+    const search = query.search?.trim()
+    if (search?.length > 100) throw new AppError(400, "search must be at most 100 characters")
+    if (search) {
+        scope.name = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    }
+
+    const { paginated, page, limit, offset } = getPaginationParams(query)
+    const { sortBy = "createdAt", sortOrder = "desc" } = query
+    if (!teamSortFields.has(sortBy)) throw new AppError(400, "sortBy must be name, createdAt, or updatedAt")
+    if (sortOrder !== "asc" && sortOrder !== "desc") {
+        throw new AppError(400, "sortOrder must be asc or desc")
+    }
+
+    const teamsQuery = Team.find(scope)
+    if (paginated || query.sortBy !== undefined || query.sortOrder !== undefined) {
+        const direction = sortOrder === "asc" ? 1 : -1
+        teamsQuery.sort({ [sortBy]: direction, _id: direction })
+    }
+    if (!paginated) return res.status(200).json({ data: await teamsQuery })
+
+    const [teams, totalItems] = await Promise.all([
+        teamsQuery.skip(offset).limit(limit),
+        Team.countDocuments(scope)
+    ])
+    res.status(200).json({
+        data: teams,
+        pagination: getPaginationMetadata(page, limit, totalItems)
     })
 }
 
@@ -198,6 +239,74 @@ const getAllEmployeesByTeamId = async(req,res)=>{
     .json({
         data : allEmployees.map(safeUser)
     })
+}
+
+const employeeListParameters = new Set(["page", "limit", "search", "teamId", "isActive", "sortBy", "sortOrder"])
+const employeeSortFields = new Set(["name", "createdAt", "updatedAt"])
+
+const getAllEmployees = async(req,res)=>{
+    const organizationId = req.user.organizationId._id
+    const query = req.query ?? {}
+    for (const [key, value] of Object.entries(query)) {
+        // Express's simple query parser leaves bracket notation in the key.
+        const parameter = key.split("[")[0]
+        if (employeeListParameters.has(parameter) && (key !== parameter || typeof value !== "string")) {
+            throw new AppError(400, parameter + " must be a single string")
+        }
+    }
+
+    const scope = { organizationId, role: "employee" }
+    if (query.teamId !== undefined) {
+        if (!mongoose.isObjectIdOrHexString(query.teamId)) {
+            throw new AppError(400, "teamId must be a valid ObjectId")
+        }
+        scope.teamId = query.teamId
+    }
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            throw new AppError(400, "isActive must be true or false")
+        }
+        scope.isActive = query.isActive === "true"
+    }
+
+    const search = query.search?.trim()
+    if (search?.length > 100) throw new AppError(400, "search must be at most 100 characters")
+    if (search) {
+        const literal = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+        scope.$or = [{ name: literal }, { email: literal }]
+    }
+
+    const { paginated, page, limit, offset } = getPaginationParams(query)
+    const { sortBy = "createdAt", sortOrder = "desc" } = query
+    if (!employeeSortFields.has(sortBy)) throw new AppError(400, "sortBy must be name, createdAt, or updatedAt")
+    if (sortOrder !== "asc" && sortOrder !== "desc") {
+        throw new AppError(400, "sortOrder must be asc or desc")
+    }
+
+    const direction = sortOrder === "asc" ? 1 : -1
+    const employeesQuery = User.find(scope)
+        .select("_id name email role organizationId teamId isActive createdAt updatedAt")
+        .sort({ [sortBy]: direction, _id: direction })
+    if (paginated) employeesQuery.skip(offset).limit(limit)
+
+    const [employees, totalItems] = await Promise.all([
+        employeesQuery.lean(),
+        paginated ? User.countDocuments(scope) : undefined
+    ])
+    const teamIds = [...new Set(employees.map(employee => employee.teamId?.toString()).filter(Boolean))]
+    const teams = teamIds.length
+        ? await Team.find({ organizationId, _id: { $in: teamIds } }).select("_id name").lean()
+        : []
+    const teamNames = new Map(teams.map(team => [String(team._id), team.name]))
+
+    const result = {
+        data: employees.map(employee => ({
+            ...employee,
+            teamName: teamNames.get(employee.teamId?.toString()) ?? null
+        }))
+    }
+    if (paginated) result.pagination = getPaginationMetadata(page, limit, totalItems)
+    res.status(200).json(result)
 }
 
 const deleteEmployee = async(req,res)=>{
@@ -540,6 +649,7 @@ module.exports = {
     updateTeam,
     createEmployee,
     getAllEmployeesByTeamId,
+    getAllEmployees,
     deleteEmployee,
     updateEmployee,
     createTask,

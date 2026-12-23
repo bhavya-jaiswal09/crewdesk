@@ -8,6 +8,22 @@ export async function fetchTeams(signal) {
   return teams
 }
 
+export async function fetchAdminTeamPage(params, signal) {
+  const { data: response } = await api.get('/admin/teams', { params, signal })
+  const pagination = response?.pagination
+  if (
+    !Array.isArray(response?.data) ||
+    !['page', 'limit', 'totalItems', 'totalPages'].every(
+      (key) => Number.isSafeInteger(pagination?.[key]),
+    ) ||
+    typeof pagination?.hasNextPage !== 'boolean' ||
+    typeof pagination?.hasPreviousPage !== 'boolean'
+  ) {
+    throw new Error('Invalid team page response')
+  }
+  return response
+}
+
 export async function fetchTeamStatistics(signal) {
   const teams = await fetchTeams(signal)
   return {
@@ -55,6 +71,33 @@ export async function fetchEmployees(teamId, signal) {
     isActive,
     createdAt,
   }))
+}
+
+async function fetchOrganizationEmployeeList(params, signal) {
+  const { data: response } = await api.get('/admin/employees', { params, signal })
+  return response
+}
+
+export async function fetchOrganizationEmployees(signal) {
+  const response = await fetchOrganizationEmployeeList(undefined, signal)
+  if (!Array.isArray(response?.data)) throw new Error('Invalid employees response')
+  return response.data
+}
+
+export async function fetchEmployeePage(params, signal) {
+  const response = await fetchOrganizationEmployeeList(params, signal)
+  const pagination = response?.pagination
+  if (
+    !Array.isArray(response?.data) ||
+    !['page', 'limit', 'totalItems', 'totalPages'].every(
+      (key) => Number.isSafeInteger(pagination?.[key]),
+    ) ||
+    typeof pagination?.hasNextPage !== 'boolean' ||
+    typeof pagination?.hasPreviousPage !== 'boolean'
+  ) {
+    throw new Error('Invalid employee page response')
+  }
+  return response
 }
 
 export async function createEmployee(teamId, fields) {

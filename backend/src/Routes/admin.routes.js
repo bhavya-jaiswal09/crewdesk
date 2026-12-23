@@ -1,6 +1,6 @@
 const express = require("express")
 const { isLoggedIn, isOrganizationActive, authorize } = require("../Middlewares/index")
-const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById, createEmployee, getAllEmployeesByTeamId, updateEmployee, deleteEmployee, createTask, getAllTasks, getTaskById, deleteTask, updateTask } = require("../Controllers/admin.controller")
+const { addTeam, getAllTeams, deleteTeam, updateTeam, getTeamById, createEmployee, getAllEmployeesByTeamId, getAllEmployees, updateEmployee, deleteEmployee, createTask, getAllTasks, getTaskById, deleteTask, updateTask } = require("../Controllers/admin.controller")
 const router = express.Router()
 
 
@@ -61,6 +61,14 @@ router.get(
     isOrganizationActive,
     authorize("admin"),
     getAllEmployeesByTeamId
+)
+
+router.get(
+    "/employees",
+    isLoggedIn,
+    isOrganizationActive,
+    authorize("admin"),
+    getAllEmployees
 )
 
 router.patch(
