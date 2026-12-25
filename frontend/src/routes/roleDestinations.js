@@ -17,4 +17,5 @@ export const ROLE_DESTINATIONS = {
 }
 
 export const OWNER_ORGANIZATIONS_PATH = '/owner/organizations'
+export const OWNER_ADMINISTRATORS_PATH = '/owner/administrators'
 export const OWNER_ORGANIZATION_DETAILS_PATH = `${OWNER_ORGANIZATIONS_PATH}/:organizationId`

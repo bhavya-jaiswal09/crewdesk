@@ -53,6 +53,7 @@ export default function TasksPage() {
   const [notice, setNotice] = useState('')
   const [deletePending, setDeletePending] = useState(false)
   const [deleteError, setDeleteError] = useState(false)
+  const [deleteNotice, setDeleteNotice] = useState('')
   const deleting = useRef(false)
   const { search, teamId } = filters
   const searchText = searchInput.trim()
@@ -178,6 +179,7 @@ export default function TasksPage() {
 
   function openDialog(action, task) {
     setNotice('')
+    setDeleteNotice('')
     setDeleteError(false)
     setDialog({ action, task })
   }
@@ -211,8 +213,14 @@ export default function TasksPage() {
       setDialog(null)
       reloadTasks()
     } catch (error) {
-      setDeleteError(true)
-      recheckSession(error, dispatch)
+      if (error.response?.status === 404) {
+        setDeleteNotice('This task is no longer available.')
+        setDialog(null)
+        reloadTasks()
+      } else {
+        setDeleteError(true)
+        recheckSession(error, dispatch)
+      }
     } finally {
       deleting.current = false
       setDeletePending(false)
@@ -255,6 +263,7 @@ export default function TasksPage() {
           {notice}
         </p>
       )}
+      {deleteNotice && <p className="form-error mt-4" role="alert">{deleteNotice}</p>}
       {teamError ? (
         <div className="mt-4">
           <p className="form-error" role="alert">

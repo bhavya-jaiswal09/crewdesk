@@ -30,6 +30,7 @@ function creationError(error) {
 
 export default function AdministratorForm({
   organization,
+  organizations = [],
   onCreate,
   onCreated,
   onClose,
@@ -38,6 +39,8 @@ export default function AdministratorForm({
   const [saving, setSaving] = useState(false)
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [error, setError] = useState('')
+  const [organizationId, setOrganizationId] = useState('')
+  const selectedOrganization = organization ?? organizations.find((item) => item._id === organizationId)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -48,6 +51,11 @@ export default function AdministratorForm({
     const name = fields.get('name').trim()
     const email = fields.get('email').trim()
     const password = fields.get('password')
+
+    if (!selectedOrganization) {
+      setError('Select an organization.')
+      return
+    }
 
     if (name.length < 2 || name.length > 20) {
       setError('Enter a name between 2 and 20 characters.')
@@ -69,7 +77,7 @@ export default function AdministratorForm({
     setSaving(true)
     setError('')
     try {
-      await onCreate({ name, email, password })
+      await onCreate({ name, email, password }, selectedOrganization._id)
       form.reset()
       onCreated()
     } catch (requestError) {
@@ -82,12 +90,32 @@ export default function AdministratorForm({
 
   return (
     <Modal title="Add administrator" busy={saving} onClose={onClose}>
-      <p className="mb-4 wrap-anywhere text-sm text-(--muted)">
-        The account will belong to {organization.name} and start{' '}
-        {organization.isActive ? 'active' : 'inactive'}.
-      </p>
+      {selectedOrganization && (
+        <p className="mb-4 wrap-anywhere text-sm text-(--muted)">
+          The account will belong to {selectedOrganization.name} and start{' '}
+          {selectedOrganization.isActive ? 'active' : 'inactive'}.
+        </p>
+      )}
       <form onSubmit={handleSubmit} className="grid gap-4">
         <fieldset disabled={saving} className="grid gap-4">
+          {!organization && (
+            <label className="grid gap-1 text-sm font-semibold">
+              Organization
+              <select
+                className="rounded border border-(--rule) bg-white px-3 py-2"
+                value={organizationId}
+                onChange={(event) => setOrganizationId(event.target.value)}
+                required
+              >
+                <option value="">Select an organization</option>
+                {organizations.map((item) => (
+                  <option key={item._id} value={item._id}>
+                    {item.name}{!item.isActive && ' (inactive)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="grid gap-1">
             <label
               htmlFor="administrator-name"

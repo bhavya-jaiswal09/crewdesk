@@ -91,6 +91,22 @@ export async function updateOrganization(id, fields) {
   await api.patch(`/owner/${encodeURIComponent(id)}`, fields)
 }
 
+export async function fetchOwnerAdministratorPage(params, signal) {
+  const { data: response } = await api.get('/owner/admins', { params, signal })
+  const pagination = response?.pagination
+  if (
+    !Array.isArray(response?.data) ||
+    !['page', 'limit', 'totalItems', 'totalPages'].every(
+      (key) => Number.isSafeInteger(pagination?.[key]),
+    ) ||
+    typeof pagination?.hasNextPage !== 'boolean' ||
+    typeof pagination?.hasPreviousPage !== 'boolean'
+  ) {
+    throw new Error('Invalid administrator page response')
+  }
+  return response
+}
+
 export async function fetchAdministrators(organizationId, signal) {
   const { data: response } = await api.get(
     `/owner/organization/${encodeURIComponent(organizationId)}/admin`,

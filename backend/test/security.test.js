@@ -542,6 +542,116 @@ test("administrator responses allowlist user fields and reject the wrong target 
     }, response()), (error) => error.status === 400 && !error.message.includes(rejectedPassword))
 })
 
+test("platform administrator listing is registered before the organization ID route and requires an owner", async () => {
+    const routes = OwnerRouter.stack.map(layer => layer.route).filter(route => route?.methods.get)
+    const route = routes.find(route => route.path === "/admins")
+    assert.ok(routes.indexOf(route) < routes.findIndex(route => route.path === "/:id"))
+    const [authenticate, ownerOnly, handler] = route.stack.map(layer => layer.handle)
+    assert.equal(authenticate, isLoggedIn)
+    assert.equal(handler, owner.listAdministrators)
+    const next = () => {}
+    await assert.rejects(authenticate({ cookies: {} }, response(), next), status(400))
+    for (const user of [adminA, employeeA]) {
+        assert.throws(() => ownerOnly({ user, query: { role: "owner" } }, response(), next), status(403))
+    }
+    assert.doesNotThrow(() => ownerOnly({ user: platformOwner }, response(), next))
+})
+
+test("platform administrator listing filters, pages, and exposes only safe fields with organization context", async (t) => {
+    const organizations = [
+        { ...orgA, name: "North" },
+        { ...orgB, name: "South", isActive: false }
+    ]
+    const first = {
+        ...adminA, organizationId: orgA._id, name: "Sam [A]", email: "sam@example.test",
+        createdAt: 1, updatedAt: 1, password: "private", token: "private"
+    }
+    const second = { ...first, _id: id(), organizationId: orgB._id, name: "Zoe", email: "zoe+sam@example.test" }
+    const inactive = { ...first, _id: id(), organizationId: orgB._id, name: "Sam A", isActive: false }
+    const users = [first, second, inactive, { ...first, role: "employee" }, { ...first, role: "owner" }]
+    const calls = []
+    t.mock.method(User.Query.prototype, "exec", async function () {
+        const { $or, ...scope } = this.getFilter()
+        let rows = users.filter(user => matches(user, scope) && (!$or || $or.some(condition =>
+            Object.entries(condition).some(([field, pattern]) => pattern.test(user[field]))
+        )))
+        const { sort, skip, limit } = this.getOptions()
+        calls.push({ operation: this.op, filter: this.getFilter(), sort })
+        if (this.op === "countDocuments") return rows.length
+        rows.sort((a, b) => {
+            for (const [field, direction] of Object.entries(sort)) {
+                const comparison = String(a[field]).localeCompare(String(b[field]))
+                if (comparison) return comparison * direction
+            }
+            return 0
+        })
+        if (limit) rows = rows.slice(skip, skip + limit)
+        const fields = Object.keys(this.projection())
+        assert.deepEqual(fields, ["_id", "name", "email", "role", "organizationId", "isActive", "createdAt", "updatedAt"])
+        return rows.map(row => Object.fromEntries(fields.map(field => [field, row[field]])))
+    })
+    const lookup = t.mock.method(Organization.Query.prototype, "exec", async function () {
+        assert.deepEqual(Object.keys(this.projection()), ["_id", "name", "isActive"])
+        return organizations.filter(organization => this.getFilter()._id.$in.includes(String(organization._id)))
+    })
+    const list = async query => {
+        const res = response()
+        await owner.listAdministrators({ user: platformOwner, query }, res)
+        assert.equal(res.statusCode, 200)
+        return res.body
+    }
+
+    const full = await list({ role: "employee" })
+    assert.deepEqual(Object.keys(full), ["data"])
+    assert.deepEqual(full.data.map(row => row._id), [inactive._id, second._id, first._id])
+    assert.deepEqual(full.data.map(row => row.organizationIsActive), [false, false, true])
+    assert.deepEqual(full.data.map(row => row.isActive), [false, true, true])
+    assert.deepEqual(full.data.map(row => row.organizationName), ["South", "South", "North"])
+    assert.equal(full.data[0].organizationId, orgB._id)
+    assert.ok(full.data.every(row => !Object.hasOwn(row, "password") && !Object.hasOwn(row, "token")))
+    assert.equal(lookup.mock.callCount(), 1)
+    assert.equal(calls.length, 1)
+
+    assert.deepEqual((await list({ search: "  SAM [a]  " })).data.map(row => row._id), [first._id])
+    assert.deepEqual((await list({ organizationId: String(orgB._id), isActive: "false" })).data.map(row => row._id), [inactive._id])
+    const page = await list({ limit: "1", search: "SAM", isActive: "true", sortBy: "name", sortOrder: "asc" })
+    assert.deepEqual(page.data.map(row => row._id), [first._id])
+    assert.deepEqual(page.pagination, {
+        page: 1, limit: 1, totalItems: 2, totalPages: 2, hasNextPage: true, hasPreviousPage: false
+    })
+    const pageQueries = calls.slice(-2)
+    assert.deepEqual(pageQueries[0].filter, pageQueries[1].filter)
+    assert.deepEqual(pageQueries.find(call => call.operation === "find").sort, { name: 1, _id: 1 })
+    const filtered = await list({ page: "1", organizationId: String(orgB._id), isActive: "true", search: "SAM" })
+    assert.deepEqual(filtered.data.map(row => row._id), [second._id])
+    assert.equal(filtered.pagination.limit, 10)
+    assert.deepEqual((await list({ sortBy: "name", sortOrder: "desc", isActive: "true" })).data.map(row => row._id), [second._id, first._id])
+    const lookups = lookup.mock.callCount()
+    const beyond = await list({ page: "4", limit: "1" })
+    assert.deepEqual(beyond.data, [])
+    assert.equal(beyond.pagination.totalItems, 3)
+    assert.equal(beyond.pagination.hasPreviousPage, true)
+    const empty = await list({ page: "1", organizationId: String(id()) })
+    assert.deepEqual(empty.data, [])
+    assert.equal(empty.pagination.totalPages, 0)
+    assert.equal(lookup.mock.callCount(), lookups)
+})
+
+test("platform administrator listing rejects invalid supported parameters before querying", async (t) => {
+    const find = t.mock.method(User, "find")
+    const count = t.mock.method(User, "countDocuments")
+    for (const query of [
+        { page: "0" }, { limit: "101" }, { page: "9007199254740991" },
+        { organizationId: "invalid" }, { organizationId: [String(orgA._id), String(orgB._id)] },
+        { "organizationId[$ne]": String(orgA._id) }, { organizationId: { $ne: String(orgA._id) } },
+        { isActive: "1" }, { search: "x".repeat(101) }, { sortBy: "password" }, { sortOrder: "ascending" }
+    ]) {
+        await assert.rejects(owner.listAdministrators({ user: platformOwner, query }, response()), status(400))
+    }
+    assert.equal(find.mock.callCount(), 0)
+    assert.equal(count.mock.callCount(), 0)
+})
+
 test("organization listing keeps the Platform Owner route guards", async () => {
     const route = OwnerRouter.stack.find(layer => layer.route?.path === "/" && layer.route.methods.get).route
     const [authenticate, ownerOnly, handler] = route.stack.map(layer => layer.handle)
@@ -635,6 +745,89 @@ test("organization listing rejects invalid and ambiguous query parameters before
     }
     assert.equal(find.mock.callCount(), 0)
     assert.equal(count.mock.callCount(), 0)
+})
+
+test("team renames only update the name and status changes require an explicit Boolean", async (t) => {
+    const teams = [
+        { ...activeTeam, name: "Active" },
+        { ...secondTeam, name: "Inactive", isActive: false },
+        { ...otherTeam, name: "Other organization", isActive: false }
+    ]
+    const update = t.mock.method(Team, "findOneAndUpdate", async (scope, { $set }, options) => {
+        assert.deepEqual(options, { runValidators: true, returnDocument: "after" })
+        const team = teams.find(item => matches(item, scope))
+        return team ? Object.assign(team, $set) : null
+    })
+    const request = (team, body) => ({ user: adminA, params: { id: String(team._id) }, body })
+    for (const team of teams.slice(0, 2)) {
+        const res = response()
+        const wasActive = team.isActive
+        await admin.updateTeam(request(team, { name: " Renamed " }), res)
+        assert.equal(res.statusCode, 200)
+        assert.equal(res.body.data.isActive, wasActive)
+        assert.deepEqual(update.mock.calls.at(-1).arguments[1], { $set: { name: "Renamed" } })
+    }
+    const reactivated = response()
+    await admin.updateTeam(request(teams[1], { isActive: true }), reactivated)
+    assert.equal(reactivated.body.data.isActive, true)
+    assert.deepEqual(update.mock.calls.at(-1).arguments[1], { $set: { isActive: true } })
+    await admin.updateTeam(request(teams[1], { isActive: false }), response())
+    assert.equal(teams[1].isActive, false)
+    await assert.rejects(admin.updateTeam(request(teams[2], { isActive: true }), response()), status(404))
+    assert.equal(teams[2].isActive, false)
+    const calls = update.mock.callCount()
+    for (const isActive of ["true", 1, null, {}]) {
+        await assert.rejects(admin.updateTeam(request(teams[0], { name: "Valid", isActive }), response()), status(400))
+    }
+    assert.equal(update.mock.callCount(), calls)
+})
+
+test("task deletion reports success only for a matching task in the admin organization", async (t) => {
+    const own = { _id: id(), organizationId: orgA._id }
+    const other = { _id: id(), organizationId: orgB._id }
+    const tasks = [own, other]
+    t.mock.method(Task, "findOneAndDelete", async scope => {
+        assert.deepEqual(Object.keys(scope).sort(), ["_id", "organizationId"])
+        assert.equal(scope.organizationId, orgA._id)
+        const index = tasks.findIndex(task => matches(task, scope))
+        return index === -1 ? null : tasks.splice(index, 1)[0]
+    })
+    const log = t.mock.method(console, "log", () => {})
+    const request = taskId => ({ user: adminA, params: { taskId: String(taskId) } })
+    const res = response()
+    await admin.deleteTask(request(own._id), res)
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.body, { message: "Done" })
+    for (const taskId of [own._id, id(), other._id]) {
+        await assert.rejects(admin.deleteTask(request(taskId), response()), { status: 404, message: "Task not found" })
+    }
+    assert.deepEqual(tasks, [other])
+    assert.equal(log.mock.callCount(), 0)
+})
+
+test("organization updates require a valid name and validate optional status", async (t) => {
+    const update = t.mock.method(Organization, "findByIdAndUpdate", async (organizationId, changes, options) => {
+        assert.equal(organizationId, String(orgA._id))
+        assert.deepEqual(options, { runValidators: true, returnDocument: "after" })
+        return { _id: orgA._id, ...changes }
+    })
+    const request = body => ({ user: platformOwner, params: { id: String(orgA._id) }, body })
+    for (const body of [undefined, {}, { isActive: false }, { name: null }, { name: 42 },
+        { name: {} }, { name: "" }, { name: "   " }, { name: "x".repeat(101) }]) {
+        await assert.rejects(owner.updateOrg(request(body), response()), { status: 400, message: "Invalid name" })
+    }
+    for (const isActive of ["false", 0, null]) {
+        await assert.rejects(owner.updateOrg(request({ name: "Valid", isActive }), response()), {
+            status: 400, message: "Invalid organization status"
+        })
+    }
+    assert.equal(update.mock.callCount(), 0)
+    const res = response()
+    await owner.updateOrg(request({ name: " Renamed " }), res)
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(update.mock.calls[0].arguments[1], { name: "Renamed" })
+    await owner.updateOrg(request({ name: "Renamed", isActive: false }), res)
+    assert.deepEqual(update.mock.calls[1].arguments[1], { name: "Renamed", isActive: false })
 })
 
 test("admin team listing keeps the existing access guards", () => {

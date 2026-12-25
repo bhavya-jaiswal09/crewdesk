@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Building2, LayoutGrid } from 'lucide-react'
+import { Building2, LayoutGrid, Users } from 'lucide-react'
 import { useSelector } from 'react-redux'
 import { NavLink, Outlet, useMatch } from 'react-router-dom'
 import DashboardLayout from '../../layouts/DashboardLayout'
 import {
+  OWNER_ADMINISTRATORS_PATH,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -17,6 +18,7 @@ export default function OwnerLayout() {
     end: false,
   })
   const detailsMatch = useMatch(OWNER_ORGANIZATION_DETAILS_PATH)
+  const isAdministratorsPage = useMatch(OWNER_ADMINISTRATORS_PATH)
   const [organization, setOrganization] = useState(null)
   const pageTitle = detailsMatch
     ? organization?.id === detailsMatch.params.organizationId
@@ -24,7 +26,7 @@ export default function OwnerLayout() {
       : 'Organization details'
     : isOrganizationsPage
       ? 'Organizations'
-      : 'Overview'
+      : isAdministratorsPage ? 'Administrators' : 'Overview'
 
   if (!profile?.isActive) return <WorkspacePage />
 
@@ -49,6 +51,12 @@ export default function OwnerLayout() {
             <NavLink className={navClass} to={OWNER_ORGANIZATIONS_PATH}>
               <Building2 size={17} aria-hidden="true" />
               Organizations
+            </NavLink>
+          </li>
+          <li>
+            <NavLink end className={navClass} to={OWNER_ADMINISTRATORS_PATH}>
+              <Users size={17} aria-hidden="true" />
+              Administrators
             </NavLink>
           </li>
         </>

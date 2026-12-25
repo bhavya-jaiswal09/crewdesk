@@ -1,7 +1,7 @@
 import OrganizationStatus from './OrganizationStatus'
 import { OrganizationDate } from './OrganizationTable'
 
-export default function AdministratorTable({ administrators, onChangeStatus }) {
+export default function AdministratorTable({ administrators, onChangeStatus, showOrganization = false }) {
   return (
     <div
       className="overflow-x-auto"
@@ -18,6 +18,7 @@ export default function AdministratorTable({ administrators, onChangeStatus }) {
             <th className="px-4 py-3 font-semibold" scope="col">
               Email address
             </th>
+            {showOrganization && <th className="px-4 py-3 font-semibold" scope="col">Organization</th>}
             <th className="px-4 py-3 font-semibold" scope="col">
               Account status
             </th>
@@ -43,6 +44,12 @@ export default function AdministratorTable({ administrators, onChangeStatus }) {
                 <td className="max-w-64 wrap-anywhere px-4 py-4">
                   {administrator.email}
                 </td>
+                {showOrganization && (
+                  <td className="max-w-48 wrap-anywhere px-4 py-4">
+                    {administrator.organizationName ?? 'Organization unavailable'}
+                    {administrator.organizationIsActive === false && ' (inactive)'}
+                  </td>
+                )}
                 <td className="px-4 py-4">
                   <OrganizationStatus active={administrator.isActive} />
                 </td>

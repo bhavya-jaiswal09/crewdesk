@@ -1,8 +1,8 @@
 import { ArrowLeft, Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Link, useOutletContext, useParams } from 'react-router-dom'
-import Modal from '../../components/common/Modal'
+import AdministratorStatusDialog from '../../components/owner/AdministratorStatusDialog'
 import AdministratorForm from '../../components/owner/AdministratorForm'
 import AdministratorTable from '../../components/owner/AdministratorTable'
 import OrganizationForm from '../../components/owner/OrganizationForm'
@@ -10,14 +10,22 @@ import OrganizationStatus from '../../components/owner/OrganizationStatus'
 import { OrganizationDate } from '../../components/owner/OrganizationTable'
 import { OWNER_ORGANIZATIONS_PATH } from '../../routes/roleDestinations'
 import {
-  activateAdministrator,
   createAdministrator,
-  deactivateAdministrator,
-  fetchAdministrators,
   fetchOrganization,
+  fetchOwnerAdministratorPage,
   updateOrganization,
 } from '../../services/ownerService'
 import { recheckSession } from '../../store/sessionSlice'
+
+const SORT_OPTIONS = {
+  newest: ['Newest first', 'createdAt', 'desc'],
+  oldest: ['Oldest first', 'createdAt', 'asc'],
+  updated: ['Recently updated', 'updatedAt', 'desc'],
+  nameAsc: ['Name A–Z', 'name', 'asc'],
+  nameDesc: ['Name Z–A', 'name', 'desc'],
+}
+const DEFAULT_FILTERS = { search: '', isActive: '', sort: 'newest', page: 1, limit: 10 }
+const fieldClass = 'min-w-0 rounded border border-(--rule) bg-white px-3 py-2'
 
 export default function OrganizationDetailsPage() {
   const { organizationId } = useParams()
@@ -31,12 +39,19 @@ function OrganizationDetails({ id }) {
   const [organization, setOrganization] = useState(null)
   const [organizationError, setOrganizationError] = useState('')
   const [organizationAttempt, setOrganizationAttempt] = useState(0)
-  const [administrators, setAdministrators] = useState(null)
+  const [administratorPage, setAdministratorPage] = useState(null)
+  const [administratorCount, setAdministratorCount] = useState(null)
+  const [countAttempt, setCountAttempt] = useState(0)
+  const [filters, setFilters] = useState(DEFAULT_FILTERS)
+  const [searchInput, setSearchInput] = useState('')
   const [administratorError, setAdministratorError] = useState('')
   const [administratorAttempt, setAdministratorAttempt] = useState(0)
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState('')
-  const canLoadAdministrators = Boolean(organization)
+  const canLoadAdministrators = validId && Boolean(organization)
+  const searchText = searchInput.trim()
+  const searchTooLong = searchText.length > 100
+  const waitingForSearch = searchText !== filters.search
 
   useEffect(() => {
     if (!validId) return
@@ -66,11 +81,53 @@ function OrganizationDetails({ id }) {
   useEffect(() => {
     if (!canLoadAdministrators) return
     const controller = new AbortController()
+    async function loadAdministratorCount() {
+      try {
+        const result = await fetchOwnerAdministratorPage({
+          organizationId: id, page: 1, limit: 1,
+        }, controller.signal)
+        if (!controller.signal.aborted) setAdministratorCount(result.pagination.totalItems)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setAdministratorCount('Unavailable')
+        recheckSession(error, dispatch)
+      }
+    }
+    loadAdministratorCount()
+    return () => controller.abort()
+  }, [canLoadAdministrators, countAttempt, dispatch, id])
+
+  useEffect(() => {
+    if (searchTooLong || !waitingForSearch) return
+    const timer = setTimeout(() => {
+      setAdministratorPage(null)
+      setAdministratorError('')
+      setFilters((current) => ({ ...current, search: searchText, page: 1 }))
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [searchText, searchTooLong, waitingForSearch])
+
+  useEffect(() => {
+    if (!canLoadAdministrators || waitingForSearch) return
+    const controller = new AbortController()
+    const { page, limit, search, isActive, sort } = filters
+    const [, sortBy, sortOrder] = SORT_OPTIONS[sort]
 
     async function loadAdministrators() {
       try {
-        const data = await fetchAdministrators(id, controller.signal)
-        if (!controller.signal.aborted) setAdministrators(data)
+        const result = await fetchOwnerAdministratorPage({
+          organizationId: id, page, limit, sortBy, sortOrder,
+          search: search || undefined,
+          isActive: isActive || undefined,
+        }, controller.signal)
+        if (controller.signal.aborted) return
+        const lastPage = Math.max(1, result.pagination.totalPages)
+        if (page > lastPage) {
+          setFilters((current) => ({ ...current, page: lastPage }))
+          return
+        }
+        setAdministratorError('')
+        setAdministratorPage(result)
       } catch (error) {
         if (controller.signal.aborted) return
         setAdministratorError('Could not load the administrators. Try again.')
@@ -80,7 +137,7 @@ function OrganizationDetails({ id }) {
 
     loadAdministrators()
     return () => controller.abort()
-  }, [administratorAttempt, canLoadAdministrators, dispatch, id])
+  }, [administratorAttempt, canLoadAdministrators, dispatch, filters, id, waitingForSearch])
 
   useEffect(() => {
     if (!notice) return
@@ -96,7 +153,14 @@ function OrganizationDetails({ id }) {
 
   function retryAdministrators() {
     setAdministratorError('')
+    setAdministratorPage(null)
     setAdministratorAttempt((attempt) => attempt + 1)
+  }
+
+  function changeFilters(changes) {
+    setAdministratorError('')
+    setAdministratorPage(null)
+    setFilters((current) => ({ ...current, page: 1, ...changes }))
   }
 
   function retryOrganization() {
@@ -125,6 +189,13 @@ function OrganizationDetails({ id }) {
       throw error
     }
   }
+
+  const { data: administrators, pagination } = administratorPage ?? {}
+  const hasFilters = Boolean(filters.search || filters.isActive)
+  const showPageDetails = !waitingForSearch && !administratorError && Boolean(pagination)
+  const totalItems = pagination?.totalItems ?? 0
+  const firstRecord = totalItems ? (pagination.page - 1) * pagination.limit + 1 : 0
+  const lastRecord = totalItems ? Math.min(pagination.page * pagination.limit, totalItems) : 0
 
   return (
     <>
@@ -214,14 +285,18 @@ function OrganizationDetails({ id }) {
                   <OrganizationDate value={organization.createdAt} />
                 </dd>
               </div>
-              {administrators && !administratorError && (
-                <div>
-                  <dt className="text-(--muted)">Administrators</dt>
-                  <dd className="mt-1 tabular-nums">
-                    {administrators.length.toLocaleString()}
-                  </dd>
-                </div>
-              )}
+              <div>
+                <dt className="text-(--muted)">Administrators</dt>
+                <dd className="mt-1 tabular-nums">
+                  {administratorCount?.toLocaleString() ?? 'Loading…'}
+                  {administratorCount === 'Unavailable' && (
+                    <button type="button" className="ml-2 text-(--accent) underline" onClick={() => {
+                      setAdministratorCount(null)
+                      setCountAttempt((current) => current + 1)
+                    }}>Retry count</button>
+                  )}
+                </dd>
+              </div>
             </dl>
           </section>
 
@@ -247,34 +322,71 @@ function OrganizationDetails({ id }) {
                 <Plus size={16} aria-hidden="true" /> Add administrator
               </button>
             </div>
-            {administratorError && (
-              <div className="border-t border-(--rule) p-4">
-                <p role="alert" className="form-error">
-                  {administratorError}
+            <div className="grid gap-4 border-t border-(--rule) p-4" role="group" aria-label="Administrator filters">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">
+                  Search administrators
+                  <input
+                    className={fieldClass}
+                    type="search"
+                    placeholder="Name or email"
+                    value={searchInput}
+                    aria-invalid={searchTooLong}
+                    aria-describedby={searchTooLong ? 'administrator-search-error' : undefined}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                  />
+                </label>
+                <button type="button" className="action secondary" disabled={!searchInput} onClick={() => {
+                  setSearchInput('')
+                  changeFilters({ search: '' })
+                }}>
+                  Clear search
+                </button>
+              </div>
+              {searchTooLong && (
+                <p id="administrator-search-error" className="form-error" role="alert">
+                  Search must be at most 100 characters after trimming.
                 </p>
-                <button
-                  className="action secondary mt-3"
-                  type="button"
-                  onClick={retryAdministrators}
-                >
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 text-sm font-semibold">
+                  Status
+                  <select className={fieldClass} value={filters.isActive} onChange={(event) => changeFilters({ isActive: event.target.value })}>
+                    <option value="">All statuses</option>
+                    <option value="true">Active</option>
+                    <option value="false">Inactive</option>
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm font-semibold">
+                  Sort by
+                  <select className={fieldClass} value={filters.sort} onChange={(event) => changeFilters({ sort: event.target.value })}>
+                    {Object.entries(SORT_OPTIONS).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <button type="button" className="action secondary" onClick={() => {
+                setSearchInput('')
+                changeFilters(DEFAULT_FILTERS)
+              }}>
+                Reset filters
+              </button>
+            </div>
+            {waitingForSearch ? null : administratorError ? (
+              <div className="border-t border-(--rule) p-4">
+                <p role="alert" className="form-error">{administratorError}</p>
+                <button type="button" className="action secondary mt-3" onClick={retryAdministrators}>
                   Retry administrators
                 </button>
               </div>
-            )}
-            {!administratorError && administrators === null && (
-              <p
-                role="status"
-                className="border-t border-(--rule) p-4 text-sm text-(--muted)"
-              >
+            ) : !administrators ? (
+              <p role="status" className="border-t border-(--rule) p-4 text-sm text-(--muted)">
                 Loading administrators…
               </p>
-            )}
-            {!administratorError && administrators?.length === 0 && (
+            ) : administrators.length === 0 ? (
               <p className="border-t border-(--rule) p-4 text-sm text-(--muted)">
-                This organization has no administrators yet.
+                {hasFilters ? 'No administrators match your filters.' : 'This organization has no administrators yet.'}
               </p>
-            )}
-            {administrators?.length > 0 && (
+            ) : (
               <AdministratorTable
                 administrators={administrators}
                 onChangeStatus={(administrator) => {
@@ -283,6 +395,29 @@ function OrganizationDetails({ id }) {
                 }}
               />
             )}
+            <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-(--rule) p-4" aria-label="Administrator pagination">
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                Administrators per page
+                <select className={fieldClass} value={filters.limit} onChange={(event) => changeFilters({ limit: Number(event.target.value) })}>
+                  {[10, 20, 50].map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+                </select>
+              </label>
+              {showPageDetails && (
+                <p className="text-sm text-(--muted)" role="status">
+                  {totalItems === 0
+                    ? 'Showing 0 of 0 administrators'
+                    : `Showing ${firstRecord}–${lastRecord} of ${totalItems} administrators · Page ${pagination.page} of ${pagination.totalPages}`}
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button type="button" className="action secondary"
+                  disabled={!showPageDetails || !totalItems || !pagination.hasPreviousPage}
+                  onClick={() => changeFilters({ page: pagination.page - 1 })}>Previous</button>
+                <button type="button" className="action secondary"
+                  disabled={!showPageDetails || !totalItems || !pagination.hasNextPage}
+                  onClick={() => changeFilters({ page: pagination.page + 1 })}>Next</button>
+              </div>
+            </nav>
           </section>
         </>
       )}
@@ -299,7 +434,10 @@ function OrganizationDetails({ id }) {
           organization={organization}
           onClose={() => setDialog(null)}
           onCreate={addAdministrator}
-          onCreated={() => finishAdministratorChange('Administrator added.')}
+          onCreated={() => {
+            setCountAttempt((current) => current + 1)
+            finishAdministratorChange('Administrator added.')
+          }}
         />
       )}
       {dialog?.type === 'status' && (
@@ -310,66 +448,5 @@ function OrganizationDetails({ id }) {
         />
       )}
     </>
-  )
-}
-
-function AdministratorStatusDialog({ administrator, onClose, onSaved }) {
-  const dispatch = useDispatch()
-  const submitting = useRef(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const action = administrator.isActive ? 'Deactivate' : 'Activate'
-
-  async function handleSubmit(event) {
-    event.preventDefault()
-    if (submitting.current) return
-    submitting.current = true
-    setSaving(true)
-    setError('')
-
-    try {
-      if (administrator.isActive)
-        await deactivateAdministrator(administrator._id)
-      else await activateAdministrator(administrator._id)
-      onSaved(
-        administrator.isActive
-          ? 'Administrator deactivated.'
-          : 'Administrator activated.',
-      )
-    } catch (requestError) {
-      recheckSession(requestError, dispatch)
-      setError('Could not change the account status. Try again.')
-    } finally {
-      submitting.current = false
-      setSaving(false)
-    }
-  }
-
-  return (
-    <Modal title={`${action} administrator`} busy={saving} onClose={onClose}>
-      <form onSubmit={handleSubmit}>
-        <p className="wrap-anywhere text-sm text-(--muted)">
-          {action} the account for {administrator.name} ({administrator.email})?
-        </p>
-        {error && (
-          <p role="alert" className="form-error mt-3">
-            {error}
-          </p>
-        )}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            className="action secondary"
-            disabled={saving}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button type="submit" className="action primary" disabled={saving}>
-            {saving ? 'Saving…' : `${action} administrator`}
-          </button>
-        </div>
-      </form>
-    </Modal>
   )
 }

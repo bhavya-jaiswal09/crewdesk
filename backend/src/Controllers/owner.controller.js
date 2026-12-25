@@ -150,22 +150,29 @@ const updateOrg = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const {name, isActive} = req.body
+    const {name, isActive} = req.body ?? {}
 
-    if(!name.trim() || !name.trim().length > 100){
+    if(typeof name !== "string" || !name.trim() || name.trim().length > 100){
         throw new AppError(400,"Invalid name")
     }
+    if (isActive !== undefined && typeof isActive !== "boolean") {
+        throw new AppError(400, "Invalid organization status")
+    }
 
-    const updateOrg = await Organization.findByIdAndUpdate(id,{name,isActive},{runValidators:true, returnDocument:"after"})
+    const changes = { name: name.trim() }
+    if (isActive !== undefined) changes.isActive = isActive
+    const updatedOrganization = await Organization.findByIdAndUpdate(id, changes, {
+        runValidators: true, returnDocument: "after"
+    })
 
-    if(!updateOrg){
+    if(!updatedOrganization){
         throw new AppError(404,"Organization does not exist")
     }
 
     res.status(200)
     .json({
         message:"Organization updated",
-        data : updateOrg
+        data : updatedOrganization
     })
 }
 
@@ -215,6 +222,77 @@ const createAdmin = async(req,res)=>{
         message : foundOrg.isActive ? `Admin created under org ${foundOrg.name}` : `Admin created under org ${foundOrg.name} which is currently INACTIVE`
     })
 
+}
+
+const administratorListParameters = new Set(["page", "limit", "search", "organizationId", "isActive", "sortBy", "sortOrder"])
+const administratorSortFields = new Set(["name", "createdAt", "updatedAt"])
+
+const listAdministrators = async(req,res)=>{
+    const query = req.query ?? {}
+    for (const [key, value] of Object.entries(query)) {
+        // Express's simple query parser leaves bracket notation in the key.
+        const parameter = key.split("[")[0]
+        if (administratorListParameters.has(parameter) && (key !== parameter || typeof value !== "string")) {
+            throw new AppError(400, parameter + " must be a single string")
+        }
+    }
+
+    const scope = { role: "admin" }
+    if (query.organizationId !== undefined) {
+        if (!mongoose.isObjectIdOrHexString(query.organizationId)) {
+            throw new AppError(400, "organizationId must be a valid ObjectId")
+        }
+        scope.organizationId = query.organizationId
+    }
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            throw new AppError(400, "isActive must be true or false")
+        }
+        scope.isActive = query.isActive === "true"
+    }
+
+    const search = query.search?.trim()
+    if (search?.length > 100) throw new AppError(400, "search must be at most 100 characters")
+    if (search) {
+        const literal = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+        scope.$or = [{ name: literal }, { email: literal }]
+    }
+
+    const { paginated, page, limit, offset } = getPaginationParams(query)
+    const { sortBy = "createdAt", sortOrder = "desc" } = query
+    if (!administratorSortFields.has(sortBy)) throw new AppError(400, "sortBy must be name, createdAt, or updatedAt")
+    if (sortOrder !== "asc" && sortOrder !== "desc") {
+        throw new AppError(400, "sortOrder must be asc or desc")
+    }
+
+    const direction = sortOrder === "asc" ? 1 : -1
+    const administratorsQuery = User.find(scope)
+        .select("_id name email role organizationId isActive createdAt updatedAt")
+        .sort({ [sortBy]: direction, _id: direction })
+    if (paginated) administratorsQuery.skip(offset).limit(limit)
+
+    const [administrators, totalItems] = await Promise.all([
+        administratorsQuery.lean(),
+        paginated ? User.countDocuments(scope) : undefined
+    ])
+    const organizationIds = [...new Set(administrators.map(admin => admin.organizationId?.toString()).filter(Boolean))]
+    const organizations = organizationIds.length
+        ? await Organization.find({ _id: { $in: organizationIds } }).select("_id name isActive").lean()
+        : []
+    const organizationsById = new Map(organizations.map(organization => [String(organization._id), organization]))
+
+    const result = {
+        data: administrators.map(admin => {
+            const organization = organizationsById.get(admin.organizationId?.toString())
+            return {
+                ...admin,
+                organizationName: organization?.name ?? null,
+                organizationIsActive: organization?.isActive ?? null
+            }
+        })
+    }
+    if (paginated) result.pagination = getPaginationMetadata(page, limit, totalItems)
+    res.status(200).json(result)
 }
 
 const getAllAdmins = async(req,res)=>{
@@ -319,5 +397,5 @@ const deactivateAdmin = async(req,res) =>{
 
 
 module.exports = {
-    createOrg, getAllOrgs, getOrgsById, deleteOrg, updateOrg, createAdmin, getAllAdmins, getAdminById, activateAdmin, deactivateAdmin
+    createOrg, getAllOrgs, getOrgsById, deleteOrg, updateOrg, createAdmin, listAdministrators, getAllAdmins, getAdminById, activateAdmin, deactivateAdmin
 }

@@ -12,6 +12,7 @@ import EmployeeLayout from './layouts/EmployeeLayout'
 import EmployeeOverview from './pages/employee/EmployeeOverview'
 import MyTasksPage from './pages/employee/MyTasksPage'
 import NotFoundPage from './pages/NotFoundPage'
+import AdministratorsPage from './pages/owner/AdministratorsPage'
 import OrganizationDetailsPage from './pages/owner/OrganizationDetailsPage'
 import OrganizationsPage from './pages/owner/OrganizationsPage'
 import OwnerDashboard from './pages/owner/OwnerDashboard'
@@ -21,6 +22,7 @@ import SessionRoutes from './routes/SessionRoutes'
 import {
   ADMIN_PATHS,
   EMPLOYEE_PATHS,
+  OWNER_ADMINISTRATORS_PATH,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -30,6 +32,7 @@ const PAGE_TITLES = {
   '/': 'Team and task management',
   '/login': 'Sign in',
   '/signup': 'Workspace access',
+  [OWNER_ADMINISTRATORS_PATH]: 'Administrators',
   [EMPLOYEE_PATHS.overview]: 'My workspace',
   [EMPLOYEE_PATHS.tasks]: 'My tasks',
 }
@@ -63,6 +66,7 @@ export default function App() {
               path={OWNER_ORGANIZATION_DETAILS_PATH}
               element={<OrganizationDetailsPage />}
             />
+            <Route path={OWNER_ADMINISTRATORS_PATH} element={<AdministratorsPage />} />
           </Route>
           <Route element={<AdminLayout />}>
             <Route path={ADMIN_PATHS.overview} element={<AdminOverview />} />

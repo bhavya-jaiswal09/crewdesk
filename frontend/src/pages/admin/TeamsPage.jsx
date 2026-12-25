@@ -113,7 +113,8 @@ export default function TeamsPage() {
     try {
       if (action === 'create') await createTeam(name)
       else if (action === 'deactivate') await deactivateTeam(team._id)
-      else await updateTeam(team._id, name)
+      else if (action === 'reactivate') await updateTeam(team._id, { isActive: true })
+      else await updateTeam(team._id, { name })
     } catch (requestError) {
       recheckSession(requestError, dispatch)
       throw requestError

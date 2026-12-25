@@ -48,8 +48,8 @@ export async function createTeam(name) {
   await api.post('/admin/teams', { name })
 }
 
-export async function updateTeam(id, name) {
-  await api.patch(`/admin/teams/${encodeURIComponent(id)}`, { name })
+export async function updateTeam(id, fields) {
+  await api.patch(`/admin/teams/${encodeURIComponent(id)}`, fields)
 }
 
 export async function deactivateTeam(id) {

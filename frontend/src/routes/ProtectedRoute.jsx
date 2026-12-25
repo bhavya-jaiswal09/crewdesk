@@ -3,6 +3,7 @@ import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom'
 import {
   ADMIN_PATHS,
   EMPLOYEE_PATHS,
+  OWNER_ADMINISTRATORS_PATH,
   OWNER_ORGANIZATION_DETAILS_PATH,
   OWNER_ORGANIZATIONS_PATH,
   ROLE_DESTINATIONS,
@@ -16,9 +17,10 @@ export default function ProtectedRoute() {
     return <Navigate replace to="/login" />
   }
 
-  const isOwnerOrganizations =
+  const isOwnerPage =
     profile?.role === 'owner' &&
-    (pathname === OWNER_ORGANIZATIONS_PATH ||
+    (matchPath(OWNER_ADMINISTRATORS_PATH, pathname) ||
+      matchPath(OWNER_ORGANIZATIONS_PATH, pathname) ||
       matchPath(OWNER_ORGANIZATION_DETAILS_PATH, pathname))
 
   const isAdminPage =
@@ -33,7 +35,7 @@ export default function ProtectedRoute() {
     profile &&
     !isEmployeePage &&
     !isAdminPage &&
-    !isOwnerOrganizations &&
+    !isOwnerPage &&
     pathname !== ROLE_DESTINATIONS[profile.role]
   ) {
     return <Navigate replace to={ROLE_DESTINATIONS[profile.role]} />

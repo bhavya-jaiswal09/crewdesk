@@ -133,26 +133,33 @@ const deleteTeam = async(req,res)=>{
 }
 
 const updateTeam = async(req,res)=>{
-    const {name, isActive} = req.body
+    const {name, isActive} = req.body ?? {}
     const {id} = req.params
 
-    if(!name.trim() || name.trim().length > 50){
-        throw new AppError(400,"Invalid name")
+    if (!mongoose.isObjectIdOrHexString(id)) throw new AppError(400, "Invalid Id")
+    if (name === undefined && isActive === undefined) throw new AppError(400, "Name or status is required")
+
+    const changes = {}
+    if (name !== undefined) {
+        if (typeof name !== "string" || !name.trim() || name.trim().length > 50) {
+            throw new AppError(400, "Invalid name")
+        }
+        changes.name = name.trim()
+    }
+    if (isActive !== undefined) {
+        if (typeof isActive !== "boolean") throw new AppError(400, "Invalid team status")
+        changes.isActive = isActive
     }
 
-    const foundTeam = await Team.findOne({
-        _id : id,
-        organizationId : req.user.organizationId._id
-    })
+    const foundTeam = await Team.findOneAndUpdate(
+        { _id: id, organizationId: req.user.organizationId._id },
+        { $set: changes },
+        { runValidators: true, returnDocument: "after" }
+    )
 
     if(!foundTeam){
         throw new AppError(404,"team does not exists")
     }
-
-    foundTeam.isActive = true,
-    foundTeam.name = name
-    
-    await foundTeam.save()
 
     res.status(200)
     .json({
@@ -549,7 +556,7 @@ const deleteTask = async(req,res)=>{
         organizationId : req.user.organizationId._id
     })
 
-    console.log(data)
+    if (!data) throw new AppError(404, "Task not found")
 
     res
     .status(200)
