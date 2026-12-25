@@ -9,6 +9,7 @@ const { OwnerRouter } = require("./Routes/owner.routes")
 const { AdminRouter } = require("./Routes/admin.routes")
 const { EmployeeRouter } = require("./Routes/employee.routes")
 const { AnalyticsRouter } = require("./Routes/analytics.routes")
+const { ChatRouter } = require("./Routes/chat.routes")
 const app = express()
 
 
@@ -22,6 +23,7 @@ app.use("/api/owner",OwnerRouter)
 app.use("/api/admin", AdminRouter)
 app.use("/api/employee", EmployeeRouter)
 app.use("/api/analytics", AnalyticsRouter)
+app.use("/api/chat", ChatRouter)
 
 mongoose.connect(process.env.DB_URL)
 .then(()=>{
