@@ -45,6 +45,9 @@ const UserSchema = new mongoose.Schema({
     teamId : {
         type : mongoose.Schema.Types.ObjectId
     },
+    teamJoinedAt : {
+        type : Date
+    },
     isActive : {
         type : Boolean,
         default : true

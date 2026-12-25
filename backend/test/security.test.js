@@ -421,7 +421,7 @@ test("assignment and employee management validate target roles, active records a
     }
     t.mock.method(mongoose.connection, "transaction", async (callback) => callback(tx))
     t.mock.method(User, "findOne", async (scope) => users.find((user) => matches(user, scope)))
-    t.mock.method(User, "findOneAndUpdate", async (scope, updates, options) => {
+    const updateEmployee = t.mock.method(User, "findOneAndUpdate", async (scope, updates, options) => {
         assert.equal(options.session, tx)
         const result = users.find((user) => matches(user, scope))
         return result && { ...result, ...(updates.$inc ? {} : updates) }
@@ -484,14 +484,25 @@ test("assignment and employee management validate target roles, active records a
 
     fixtureTask.status = "in-progress"
     await assert.rejects(admin.updateEmployee(changeEmployee(employeeA._id, secondTeam._id), response()), status(409))
+    assert.equal(updateEmployee.mock.calls.some(call => "teamJoinedAt" in call.arguments[1]), false)
     fixtureTask.status = "completed"
+    const beforeTransfer = Date.now()
     await admin.updateEmployee(changeEmployee(employeeA._id, secondTeam._id), res)
+    const changes = updateEmployee.mock.calls.at(-1).arguments[1]
+    assert.equal(changes.teamId, secondTeam._id)
+    assert.ok(changes.teamJoinedAt instanceof Date)
+    assert.ok(changes.teamJoinedAt.getTime() >= beforeTransfer && changes.teamJoinedAt.getTime() <= Date.now())
     assert.equal(String(res.body.data.teamId), String(secondTeam._id))
     assert.equal(String(fixtureTask.teamId), String(activeTeam._id))
 
     const previousTeam = employeeA.teamId
     employeeA.teamId = secondTeam._id
     try {
+        await admin.updateEmployee({
+            ...changeEmployee(employeeA._id, secondTeam._id),
+            body: { teamId: secondTeam._id, isActive: true, teamJoinedAt: "2000-01-01" }
+        }, res)
+        assert.deepEqual(updateEmployee.mock.calls.at(-1).arguments[1], { isActive: true })
         const historicalEdit = updateTask(employeeA._id, activeTeam._id)
         await assert.rejects(admin.updateTask(historicalEdit, response()), status(409))
         historicalEdit.body.status = "completed"
@@ -1055,8 +1066,11 @@ test("employee creation, listing and update return only safe fields", async (t) 
         assert.deepEqual(changes, { isActive: false })
         return matches(stored, scope) ? { ...stored, ...(changes.$inc ? {} : changes) } : null
     })
+    const beforeCreation = Date.now()
     t.mock.method(User.prototype, "save", async function ({ session }) {
         assert.equal(session, tx)
+        assert.ok(this.teamJoinedAt instanceof Date)
+        assert.ok(this.teamJoinedAt.getTime() >= beforeCreation && this.teamJoinedAt.getTime() <= Date.now())
         return this
     })
 
@@ -1066,7 +1080,7 @@ test("employee creation, listing and update return only safe fields", async (t) 
         ...req,
         body: {
             name: "Fixture Employee", email: "employee@example.test",
-            password: fixturePassword, organizationId: orgB._id
+            password: fixturePassword, organizationId: orgB._id, teamJoinedAt: "2000-01-01"
         }
     }, res)
     assert.equal(res.statusCode, 201)
@@ -1078,7 +1092,8 @@ test("employee creation, listing and update return only safe fields", async (t) 
     assert.equal(Object.hasOwn(res.body.data[0], "password"), false)
     const transactionCount = transaction.mock.callCount()
     await admin.updateEmployee({
-        user: adminA, params: { employeeId: String(employeeA._id) }, body: { isActive: false }
+        user: adminA, params: { employeeId: String(employeeA._id) },
+        body: { isActive: false, teamJoinedAt: "2000-01-01" }
     }, res)
     assert.equal(transaction.mock.callCount(), transactionCount)
     assert.equal(res.body.data.isActive, false)

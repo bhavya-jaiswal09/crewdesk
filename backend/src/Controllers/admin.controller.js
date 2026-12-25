@@ -220,7 +220,8 @@ const createEmployee = async (req, res) => {
             email,
             role: "employee",
             organizationId,
-            teamId: team._id
+            teamId: team._id,
+            teamJoinedAt: new Date()
         }, session)
     }, relationshipTransaction)
 
@@ -374,7 +375,10 @@ const updateEmployee = async (req, res) => {
         }
 
         const changes = {}
-        if (moving) changes.teamId = team._id
+        if (moving) {
+            changes.teamId = team._id
+            changes.teamJoinedAt = new Date()
+        }
         if (isActive !== undefined) changes.isActive = isActive
         if (!moving && isActive === undefined) return current
         return User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
