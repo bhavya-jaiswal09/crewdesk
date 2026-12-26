@@ -1,9 +1,31 @@
 const { Server } = require("socket.io")
 const cookieParser = require("cookie-parser")
-const jwt = require("jsonwebtoken")
 const { User } = require("../Models/User.schema")
-const { assertAccountActive } = require("../Middlewares/isLoggedIn")
+const { AppError } = require("../Utils/AppError")
+const { assertAccountActive, assertSessionActive, readSessionToken } = require("../Middlewares/isLoggedIn")
 const { assertOrganizationActive } = require("../Middlewares/isOrgActive")
+
+async function findChatUser(userId) {
+    const user = await User.findById(userId)
+        .select("_id role isActive organizationId teamId teamJoinedAt")
+        .populate("organizationId", "_id isActive")
+    if (!user || !["admin", "employee"].includes(user.role)) {
+        throw new AppError(403, "Chat access unavailable")
+    }
+    assertAccountActive(user)
+    assertOrganizationActive(user)
+    return user
+}
+
+async function authorizeSocket(socket) {
+    const { userId, organizationId, role, sessionId, expiresAt } = socket.data
+    const user = await findChatUser(userId)
+    if (String(user.organizationId._id) !== organizationId || user.role !== role) {
+        throw new AppError(403, "Chat access unavailable")
+    }
+    await assertSessionActive(sessionId, expiresAt)
+    return user
+}
 
 function initializeSocket(server, frontendOrigin) {
     const io = new Server(server, {
@@ -19,28 +41,15 @@ function initializeSocket(server, frontendOrigin) {
    
     io.use(async (socket, next) => {
         try {
-            const token = socket.request.cookies?.token
-            if (!token) return next(new Error("Chat authentication failed"))
-
-            const claims = jwt.verify(token, process.env.JWT_SECRET)
-            if (!claims._id || !Number.isSafeInteger(claims.exp)) {
-                return next(new Error("Chat authentication failed"))
-            }
-            const user = await User.findById(claims._id)
-                .select("_id role isActive organizationId")
-                .populate("organizationId", "_id isActive")
-            if (!user || !["admin", "employee"].includes(user.role)) {
-                return next(new Error("Chat authentication failed"))
-            }
-            assertAccountActive(user)
-            assertOrganizationActive(user)
-
+            const claims = readSessionToken(socket.request.cookies?.token)
+            const user = await findChatUser(claims._id)
             const expiresAt = claims.exp * 1000
-            if (expiresAt <= Date.now()) return next(new Error("Chat authentication failed"))
+            await assertSessionActive(claims.jti, expiresAt)
             socket.data = {
                 userId: String(user._id),
                 organizationId: String(user.organizationId._id),
                 role: user.role,
+                sessionId: claims.jti,
                 expiresAt
             }
             next()
@@ -52,7 +61,11 @@ function initializeSocket(server, frontendOrigin) {
     io.on("connection", (socket) => {
          
         if (socket.data.expiresAt <= Date.now()) return socket.disconnect(true)
-        socket.join("user:" + socket.data.userId)
+        socket.join([
+            "user:" + socket.data.userId,
+            "session:" + socket.data.sessionId,
+            "organization:" + socket.data.organizationId
+        ])
 
         let expirationTimer
         function disconnectWhenExpired() {
@@ -67,4 +80,4 @@ function initializeSocket(server, frontendOrigin) {
     return io
 }
 
-module.exports = { initializeSocket }
+module.exports = { initializeSocket, authorizeSocket }

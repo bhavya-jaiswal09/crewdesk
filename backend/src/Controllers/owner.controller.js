@@ -135,6 +135,7 @@ const deleteOrg = async(req,res)=>{
     if(!data){
         throw new AppError(404, "Organization does not exist")
     }
+    req.app?.locals?.io?.in("organization:" + data._id).disconnectSockets(true)
 
     res.status(200)
     .json({
@@ -168,6 +169,7 @@ const updateOrg = async(req,res)=>{
     if(!updatedOrganization){
         throw new AppError(404,"Organization does not exist")
     }
+    if (isActive === false) req.app?.locals?.io?.in("organization:" + updatedOrganization._id).disconnectSockets(true)
 
     res.status(200)
     .json({
@@ -386,6 +388,7 @@ const deactivateAdmin = async(req,res) =>{
     foundUser.isActive = false
 
     await foundUser.save()
+    req.app?.locals?.io?.in("user:" + foundUser._id).disconnectSockets(true)
 
     res.status(200)
     .json({

@@ -1,9 +1,11 @@
 const express = require("express")
+const { randomUUID } = require("node:crypto")
 const bcrypt = require("bcrypt")
 const jwt = require("jsonwebtoken")
 const { AppError } = require("../Utils/AppError")
 const { User } = require("../Models/User.schema")
-const { isLoggedIn, assertAccountActive } = require("../Middlewares/isLoggedIn")
+const { RevokedSession } = require("../Models/RevokedSession.schema")
+const { isLoggedIn, assertAccountActive, readSessionToken } = require("../Middlewares/isLoggedIn")
 const { isOrganizationActive, assertOrganizationActive } = require("../Middlewares/isOrgActive")
 const router = express.Router()
 
@@ -30,7 +32,8 @@ router.post("/login",async(req,res)=>{
     assertOrganizationActive(foundUser)
 
     const token = jwt.sign({_id : foundUser._id}, process.env.JWT_SECRET,{
-        expiresIn : "1d"
+        expiresIn : "1d",
+        jwtid: randomUUID()
     })
 
     res
@@ -47,7 +50,28 @@ router.post("/login",async(req,res)=>{
     
 })
 
-router.post("/logout", (req,res)=>{
+router.post("/logout", async (req,res)=>{
+    let claims
+    try {
+        claims = readSessionToken(req.cookies?.token)
+    } catch {
+        // Expired, missing or legacy cookies have no usable session to revoke.
+    }
+
+    if (claims) {
+        try {
+            await RevokedSession.updateOne(
+                { sessionId: claims.jti },
+                { $setOnInsert: { expiresAt: new Date(claims.exp * 1000) } },
+                { upsert: true, runValidators: true }
+            )
+        } catch (error) {
+            // A concurrent logout may have inserted this session first.
+            if (error.code !== 11000) throw new AppError(503, "Could not log out. Try again.")
+        }
+        req.app?.locals?.io?.in("session:" + claims.jti).disconnectSockets(true)
+    }
+
     res
     .status(200)
     .clearCookie("token")

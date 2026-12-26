@@ -2,6 +2,8 @@
 const assert = require("node:assert/strict")
 const { test } = require("node:test")
 const bcrypt = require("bcrypt")
+const { randomUUID } = require("node:crypto")
+const { RevokedSession } = require("../src/Models/RevokedSession.schema")
 const mongoose = require("mongoose")
 const { User } = require("../src/Models/User.schema")
 const { Task } = require("../src/Models/Task.schema")
@@ -65,6 +67,7 @@ test("authentication blocks inactive users and missing or inactive organizations
     const login = AuthRouter.stack.find((layer) => layer.route?.path === "/login").route.stack[0].handle
     const profileHandler = AuthRouter.stack.find((layer) => layer.route?.path === "/me").route.stack
     const hash = await bcrypt.hash(fixturePassword, 4)
+    t.mock.method(RevokedSession, "exists", async () => null)
     let user = platformOwner
     t.mock.method(User, "findOne", () => ({
         select(selection) {
@@ -81,20 +84,26 @@ test("authentication blocks inactive users and missing or inactive organizations
     assert.equal(activeResponse.statusCode, 200)
     assert.equal(activeResponse.cookieName, "token")
     assert.equal(jwt.verify(activeResponse.token, testSecret)._id, String(platformOwner._id))
+    const secondLogin = response()
+    await login({ body: credentials }, secondLogin)
+    assert.notEqual(jwt.decode(activeResponse.token).jti, jwt.decode(secondLogin.token).jti)
+    const signedSession = profile => jwt.sign({ _id: profile._id }, testSecret, {
+        jwtid: randomUUID(), expiresIn: 60
+    })
     await assert.rejects(login({ body: { ...credentials, password: "WrongFixture!" } }, response()), status(400))
     await assert.rejects(isLoggedIn({ cookies: {} }, response(), next), status(400))
 
     for (const profile of [platformOwner, adminA, employeeA]) {
         user = { ...profile, isActive: false }
         await assert.rejects(login({ body: credentials }, response()), status(403))
-        const token = jwt.sign({ _id: profile._id }, testSecret)
+        const token = signedSession(profile)
         await assert.rejects(isLoggedIn({ cookies: { token } }, response(), next), status(403))
     }
 
     for (const organizationId of [null, { ...orgA, isActive: false }]) {
         user = { ...employeeA, organizationId }
         await assert.rejects(login({ body: credentials }, response()), status(403))
-        const req = { cookies: { token: jwt.sign({ _id: employeeA._id }, testSecret) } }
+        const req = { cookies: { token: signedSession(employeeA) } }
         await profileHandler[0].handle(req, response(), next)
         assert.throws(() => profileHandler[1].handle(req, response(), next), status(403))
         assert.throws(() => assertOrganizationActive(user), status(403))

@@ -124,6 +124,7 @@ const deleteTeam = async(req,res)=>{
 
     foundTeam.isActive = false
     await foundTeam.save()
+    req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
 
     res.status(200)
     .json({
@@ -159,6 +160,9 @@ const updateTeam = async(req,res)=>{
 
     if(!foundTeam){
         throw new AppError(404,"team does not exists")
+    }
+    if (isActive !== undefined) {
+        req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
     }
 
     res.status(200)
@@ -337,6 +341,7 @@ const deleteEmployee = async(req,res)=>{
     foundEmployee.isActive = false
 
     await foundEmployee.save()
+    req.app?.locals?.io?.in("user:" + foundEmployee._id).disconnectSockets(true)
 
     res.status(200)
     .json({
@@ -358,10 +363,11 @@ const updateEmployee = async (req, res) => {
             ? await User.findOne(scope)
             : await User.findOneAndUpdate(scope, { isActive }, { runValidators: true, returnDocument: "after" })
         if (!employee) throw new AppError(404, "Employee not found")
+        if (isActive === false) req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
         return res.status(200).json({ message: "User Updated", data: safeUser(employee) })
     }
 
-    const employee = await mongoose.connection.transaction(async (session) => {
+    const { employee, moving } = await mongoose.connection.transaction(async (session) => {
         const current = await lockEmployee(scope, session)
         if (!current) throw new AppError(404, "Employee not found")
 
@@ -380,10 +386,16 @@ const updateEmployee = async (req, res) => {
             changes.teamJoinedAt = new Date()
         }
         if (isActive !== undefined) changes.isActive = isActive
-        if (!moving && isActive === undefined) return current
-        return User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
+        if (!moving && isActive === undefined) return { employee: current, moving }
+        const employee = await User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
+        return { employee, moving }
     }, relationshipTransaction)
 
+    if (isActive === false) {
+        req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
+    } else if (moving) {
+        req.app?.locals?.io?.to("user:" + employee._id).emit("chat:access-changed")
+    }
     res.status(200).json({ message: "User Updated", data: safeUser(employee) })
 }
 

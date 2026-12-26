@@ -3,6 +3,8 @@ const { test } = require("node:test")
 const express = require("express")
 const cookieParser = require("cookie-parser")
 const jwt = require("jsonwebtoken")
+const { randomUUID } = require("node:crypto")
+const { RevokedSession } = require("../src/Models/RevokedSession.schema")
 const { Types } = require("mongoose")
 const { ChatRouter } = require("../src/Routes/chat.routes")
 const { Conversation } = require("../src/Models/Conversation.schema")
@@ -54,6 +56,7 @@ function mockCollection(t, model, rows) {
 
 test("chat REST guards, visibility, pagination and read state with simulated storage", async (t) => {
     const oldSecret = process.env.JWT_SECRET
+    t.mock.method(RevokedSession, "exists", async () => null)
     process.env.JWT_SECRET = "isolated-chat-test-key"
     t.after(() => {
         if (oldSecret === undefined) delete process.env.JWT_SECRET
@@ -147,7 +150,9 @@ test("chat REST guards, visibility, pagination and read state with simulated sto
         const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/chat" + path, {
             method,
             headers: {
-                ...(user && { cookie: "token=" + jwt.sign({ _id: user._id }, process.env.JWT_SECRET) }),
+                ...(user && { cookie: "token=" + jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
+                    jwtid: randomUUID(), expiresIn: 60
+                }) }),
                 ...(body && { "content-type": "application/json" })
             },
             body: body && JSON.stringify(body)
