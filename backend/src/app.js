@@ -1,4 +1,5 @@
 require("dotenv").config()
+const http = require("node:http")
 const express = require("express")
 const mongoose = require("mongoose")
 const { addUser } = require("./Utils/AddOwner")
@@ -10,11 +11,17 @@ const { AdminRouter } = require("./Routes/admin.routes")
 const { EmployeeRouter } = require("./Routes/employee.routes")
 const { AnalyticsRouter } = require("./Routes/analytics.routes")
 const { ChatRouter } = require("./Routes/chat.routes")
+const { initializeSocket } = require("./Sockets/chat.socket")
 const app = express()
+const server = http.createServer(app)
 
+const defaultOrigin = process.env.NODE_ENV === "production" ? "" : "http://localhost:5173"
+const configuredOrigin = process.env.FRONTEND_ORIGIN?.trim() || defaultOrigin
+const frontendOrigin = configuredOrigin === "*" ? "" : configuredOrigin
 
 app.use(cors({
-    credential : true  // allowing browser to request cookies
+    origin: frontendOrigin || false,
+    credentials: true
 }))
 app.use(cookieParser())
 app.use(express.json())
@@ -33,7 +40,8 @@ mongoose.connect(process.env.DB_URL)
 
 
     const PORT = process.env.PORT || 8080
-    app.listen(PORT,()=>{
+    initializeSocket(server, frontendOrigin)
+    server.listen(PORT,()=>{
         console.log("server is running on port", PORT)
     })
 })
