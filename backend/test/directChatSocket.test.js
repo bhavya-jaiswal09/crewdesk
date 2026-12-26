@@ -124,6 +124,10 @@ test("direct and team messages authorize, commit, deduplicate and deliver over r
             }
         }
     })
+    t.mock.method(User, "find", scope => ({
+        select() { return this },
+        async lean() { return users.filter(user => matches(user, scope)) }
+    }))
     t.mock.method(Team, "findOne", scope => ({
         select() { return this },
         async lean() { return teams.find(row => matches(row, scope)) }
@@ -237,7 +241,7 @@ test("direct and team messages authorize, commit, deduplicate and deliver over r
     assert.ok(new Date(saved.data.createdAt) > previousActivity)
     assert.equal(mixed.lastMessageAt.toISOString(), saved.data.createdAt)
     assert.equal(saved.data.senderId, String(admin._id))
-    assert.deepEqual(Object.keys(saved.data).sort(), ["_id", "clientMessageId", "content", "conversationId", "createdAt", "senderId"])
+    assert.deepEqual(Object.keys(saved.data).sort(), ["_id", "clientMessageId", "content", "conversationId", "createdAt", "senderId", "senderName"])
     assert.equal(messages.length, 1)
     for (const tab of [adminTab, adminSecondTab, employeeTab, employeeSecondTab]) {
         assert.deepEqual(tab.received, [{ message: saved.data, committed: true }])
@@ -417,9 +421,15 @@ test("direct and team messages authorize, commit, deduplicate and deliver over r
         body: JSON.stringify({ messageId })
     })
     assert.equal((await markRead(beforeJoin._id)).status, 404)
+    const anotherLogin = await open(employee)
+    const readChange = once(anotherLogin.socket, "chat:unread-changed", { signal: AbortSignal.timeout(2000) })
+    let unrelatedReadChange = false
+    groupAdmin.socket.once("chat:unread-changed", () => { unrelatedReadChange = true })
     assert.equal((await markRead(afterJoin.data._id)).status, 200)
+    assert.deepEqual(await readChange, [])
     assert.equal((await chat("/conversations")).data.find(row => same(row._id, destinationGroup._id)).unreadCount, 0)
     assert.equal((await chat("/unread-counts")).data.total, unreadBeforeRead - 1)
+    assert.equal(unrelatedReadChange, false)
 
     await racePermissionChange(
         () => updateTeam({

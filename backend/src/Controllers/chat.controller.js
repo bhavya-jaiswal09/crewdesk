@@ -155,14 +155,25 @@ async function getMessages(req, res) {
     if (cursor) Object.assign(scope, messagePositionFilter(cursor, after ? "$gt" : "$lt"))
 
     const direction = after ? 1 : -1
-    const messages = await Message.find(scope).select("_id senderId content createdAt")
+    const messages = await Message.find(scope).select("_id senderId content clientMessageId createdAt")
         .sort({ createdAt: direction, _id: direction }).limit(limit + 1).lean()
     const data = messages.slice(0, limit)
     if (!after) data.reverse()
     const first = data[0]
     const last = data.at(-1)
+    const senderIds = [...new Set(data.map(message => String(message.senderId)))]
+    const senders = senderIds.length
+        ? await User.find({ organizationId: scope.organizationId, _id: { $in: senderIds } }).select("_id name").lean()
+        : []
+    const names = new Map(senders.map(sender => [String(sender._id), sender.name]))
     res.json({
-        data,
+        data: data.map(message => ({ ...message, senderName: names.get(String(message.senderId)) ?? null })),
+        conversation: {
+            _id: conversation._id, type: conversation.type, contact: conversation.contact,
+            team: conversation.team, readOnly: conversation.readOnly,
+            teamJoinedAt: conversation.type === "team" && req.user.role === "employee"
+                ? req.user.teamJoinedAt : undefined
+        },
         pagination: {
             limit, hasMore: messages.length > limit,
             before: first ? formatCursor(first.createdAt, first._id) : null,
@@ -180,6 +191,7 @@ async function updateReadState(req, res) {
         .select("_id createdAt").lean()
     if (!message) throw new AppError(404, "Message not found")
     const state = await advanceReadState(conversation, req.user, message)
+    req.app?.locals?.io?.to("user:" + req.user._id).emit("chat:unread-changed")
     res.json({ data: { lastReadMessageAt: state.lastReadMessageAt, lastReadMessageId: state.lastReadMessageId } })
 }
 

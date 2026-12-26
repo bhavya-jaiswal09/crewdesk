@@ -16,7 +16,7 @@ const sendErrorCodes = {
 
 async function findChatUser(userId) {
     const user = await User.findById(userId)
-        .select("_id role isActive organizationId teamId teamJoinedAt")
+        .select("_id name role isActive organizationId teamId teamJoinedAt")
         .populate("organizationId", "_id isActive")
     if (!user || !["admin", "employee"].includes(user.role)) {
         throw new AppError(403, "Chat access unavailable")
@@ -172,6 +172,7 @@ function initializeSocket(server, frontendOrigin) {
                     const { message, created } = await saveMessage(conversation, user._id, content, clientMessageId)
                     const data = {
                         _id: message._id, conversationId: message.conversationId, senderId: message.senderId,
+                        senderName: user.name ?? null,
                         content: message.content, clientMessageId: message.clientMessageId, createdAt: message.createdAt
                     }
                     if (created) await deliverMessage(io, conversation, data)

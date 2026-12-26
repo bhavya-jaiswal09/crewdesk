@@ -1,4 +1,4 @@
-import { ClipboardList, LayoutGrid, Network, UsersRound } from 'lucide-react'
+import { ClipboardList, LayoutGrid, MessageSquare, Network, UsersRound } from 'lucide-react'
 import { useSelector } from 'react-redux'
 import { matchPath, NavLink, Outlet, useLocation } from 'react-router-dom'
 import WorkspacePage from '../pages/WorkspacePage'
@@ -10,10 +10,12 @@ const navigation = [
   { label: 'Teams', path: ADMIN_PATHS.teams, Icon: Network },
   { label: 'Employees', path: ADMIN_PATHS.employees, Icon: UsersRound },
   { label: 'Tasks', path: ADMIN_PATHS.tasks, Icon: ClipboardList },
+  { label: 'Messages', path: ADMIN_PATHS.messages, Icon: MessageSquare },
 ]
 
 export default function AdminLayout() {
   const profile = useSelector((state) => state.session.profile)
+  const unread = useSelector((state) => state.chat.unread)
   const { pathname } = useLocation()
   const pageTitle = navigation.find(({ path }) =>
     matchPath(path, pathname),
@@ -38,6 +40,11 @@ export default function AdminLayout() {
           >
             <Icon size={17} aria-hidden="true" />
             {label}
+            {path === ADMIN_PATHS.messages && unread > 0 && (
+              <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-brand-navy" aria-label={unread + ' unread messages'}>
+                {unread > 99 ? '99+' : unread}
+              </span>
+            )}
           </NavLink>
         </li>
       ))}

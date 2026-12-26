@@ -201,6 +201,9 @@ test("chat REST guards, visibility, pagination and read state with simulated sto
 
     const latest = await call(history(group) + "?limit=2", employee)
     assert.deepEqual(latest.data.map(row => row._id), [own._id, visibleLast._id].map(String))
+    assert.equal(latest.data[1].senderName, admin.name)
+    assert.equal(latest.conversation.teamJoinedAt, joinedAt.toISOString())
+    assert.equal(latest.conversation.readOnly, true)
     assert.equal(latest.pagination.hasMore, true)
     const older = await call(history(group) + "?before=" + encodeURIComponent(latest.pagination.before), employee)
     assert.deepEqual(older.data.map(row => row._id), [String(visible._id)])

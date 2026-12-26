@@ -3,11 +3,13 @@ export const ADMIN_PATHS = {
   teams: '/admin/teams',
   employees: '/admin/employees',
   tasks: '/admin/tasks',
+  messages: '/admin/messages',
 }
 
 export const EMPLOYEE_PATHS = {
   overview: '/employee/overview',
   tasks: '/employee/tasks',
+  messages: '/employee/messages',
 }
 
 export const ROLE_DESTINATIONS = {

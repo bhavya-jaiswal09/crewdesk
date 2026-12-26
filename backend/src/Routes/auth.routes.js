@@ -90,10 +90,10 @@ router.post("/logout", async (req,res)=>{
 
 router.get("/me",isLoggedIn,isOrganizationActive, async(req,res)=>{
 
-    const {name,email, role, isActive} = req.user
+    const {_id, name,email, role, isActive} = req.user
     res.json({
         message : "ok",
-        data : {name,email,role,isActive}
+        data : {_id,name,email,role,isActive}
     })
 })
 

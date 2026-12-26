@@ -1,4 +1,4 @@
-﻿import { useEffect } from 'react'
+﻿import { lazy, Suspense, useEffect } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import AdminLayout from './layouts/AdminLayout'
 import AdminOverview from './pages/admin/AdminOverview'
@@ -28,6 +28,13 @@ import {
   ROLE_DESTINATIONS,
 } from './routes/roleDestinations'
 
+const MessagesPage = lazy(() => import('./pages/MessagesPage'))
+const messagesRoute = (
+  <Suspense fallback={<p role="status">Loading messages…</p>}>
+    <MessagesPage />
+  </Suspense>
+)
+
 const PAGE_TITLES = {
   '/': 'Team and task management',
   '/login': 'Sign in',
@@ -35,6 +42,8 @@ const PAGE_TITLES = {
   [OWNER_ADMINISTRATORS_PATH]: 'Administrators',
   [EMPLOYEE_PATHS.overview]: 'My workspace',
   [EMPLOYEE_PATHS.tasks]: 'My tasks',
+  [ADMIN_PATHS.messages]: 'Messages',
+  [EMPLOYEE_PATHS.messages]: 'Messages',
 }
 
 export default function App() {
@@ -73,6 +82,7 @@ export default function App() {
             <Route path={ADMIN_PATHS.teams} element={<TeamsPage />} />
             <Route path={ADMIN_PATHS.employees} element={<EmployeesPage />} />
             <Route path={ADMIN_PATHS.tasks} element={<TasksPage />} />
+            <Route path={ADMIN_PATHS.messages} element={messagesRoute} />
           </Route>
           <Route element={<EmployeeLayout />}>
             <Route
@@ -80,6 +90,7 @@ export default function App() {
               element={<EmployeeOverview />}
             />
             <Route path={EMPLOYEE_PATHS.tasks} element={<MyTasksPage />} />
+            <Route path={EMPLOYEE_PATHS.messages} element={messagesRoute} />
           </Route>
         </Route>
       </Route>

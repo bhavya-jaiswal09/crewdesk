@@ -48,7 +48,7 @@ async function findAuthorizedConversation(user, id) {
     const conversation = await Conversation.findOne({ _id: id, organizationId: user.organizationId._id }).lean()
     const details = conversation && await conversationDetails(conversation, user)
     if (!details) throw new AppError(404, "Conversation not found")
-    return conversation
+    return { ...conversation, ...details }
 }
 
 async function findConversationForSend(user, id) {
