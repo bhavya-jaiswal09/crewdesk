@@ -33,7 +33,7 @@ export default function OrganizationForm({ organization, onSave, onClose }) {
     } catch (requestError) {
       const message = requestError.response?.data?.message
       setError(
-        message?.includes('E11000')
+        requestError.response?.status === 409 || message?.includes('E11000')
           ? 'An organization with that name already exists.'
           : message || 'Could not save the organization. Try again.',
       )

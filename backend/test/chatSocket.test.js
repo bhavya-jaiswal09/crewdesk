@@ -148,12 +148,12 @@ test("real Socket.IO connections use cookie identity, origin checks and expiry c
     const clearTimer = t.mock.method(global, "clearTimeout")
     const shortLivedClient = client(token(admin, 2))
     const shortLived = await accepted(shortLivedClient)
-    const expiry = timers.mock.calls.find(call => call.arguments[0].name === "disconnectWhenExpired").result
-    assert.ok(expiry)
     const expired = once(shortLived, "disconnect", { signal: AbortSignal.timeout(3000) })
     const [reason] = await expired
     assert.equal(reason, "server namespace disconnect")
     assert.equal(io.sockets.adapter.rooms.get("user:" + admin._id).has(shortLived.id), false)
+    // An early timer callback can schedule the final expiry timer again.
+    const expiry = timers.mock.calls.filter(call => call.arguments[0].name === "disconnectWhenExpired").at(-1).result
     assert.ok(clearTimer.mock.calls.some(call => call.arguments[0] === expiry))
 
     const cleanupClient = client(token(admin))

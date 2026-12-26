@@ -54,8 +54,8 @@ test('REST recovery follows every page and drops history after a team rejoin', a
   const { default: api } = await server.ssrLoadModule('/src/services/api.js')
   const { EMPTY_CHAT_CURSOR, recoverChatMessages } = await server.ssrLoadModule('/src/services/chatService.js')
   const conversation = { _id: 'fixture', teamJoinedAt: '2026-01-01T00:00:00.000Z' }
-  const messages = Array.from({ length: 65 }, (_, index) => ({
-    _id: String(index + 1).padStart(2, '0'),
+  const messages = Array.from({ length: 125 }, (_, index) => ({
+    _id: String(index + 1).padStart(3, '0'),
     createdAt: new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString(),
   }))
   const signal = new AbortController().signal
@@ -77,21 +77,24 @@ test('REST recovery follows every page and drops history after a team rejoin', a
     }
   }
   const recovered = await recoverChatMessages('fixture', EMPTY_CHAT_CURSOR, conversation.teamJoinedAt, signal)
-  assert.deepEqual(cursors, [EMPTY_CHAT_CURSOR, '30', '60'])
+  assert.deepEqual(cursors, [EMPTY_CHAT_CURSOR, '030', '060', '090', '120'])
   assert.deepEqual(recovered.data, messages)
-  assert.deepEqual(mergeMessages(recovered.data, [messages[30], messages[64]]), messages)
+  assert.deepEqual(mergeMessages(recovered.data, [messages[30], messages[124]]), messages)
   const empty = await recoverChatMessages('fixture', recovered.pagination.after, conversation.teamJoinedAt, signal)
   assert.deepEqual(empty.data, [])
-  assert.equal(empty.pagination.after, '65')
+  assert.equal(empty.pagination.after, '125')
+
+  const shortGap = await recoverChatMessages('fixture', '120', conversation.teamJoinedAt, signal)
+  assert.deepEqual(shortGap.data, messages.slice(-5))
 
   const newConversation = { ...conversation, teamJoinedAt: '2026-01-02T00:00:30.000Z' }
   const rejoinCalls = []
   api.defaults.adapter = async (config) => {
     rejoinCalls.push(config.params.after)
-    return { config, data: { data: messages.slice(-30), conversation: newConversation, pagination: { after: '65' } } }
+    return { config, data: { data: messages.slice(-30), conversation: newConversation, pagination: { after: '125' } } }
   }
-  const rejoined = await recoverChatMessages('fixture', '10', conversation.teamJoinedAt, signal)
-  assert.deepEqual(rejoinCalls, ['10', undefined])
+  const rejoined = await recoverChatMessages('fixture', '010', conversation.teamJoinedAt, signal)
+  assert.deepEqual(rejoinCalls, ['010', undefined])
   assert.equal(rejoined.replace, true)
   assert.deepEqual(rejoined.data, messages.slice(-30))
 })

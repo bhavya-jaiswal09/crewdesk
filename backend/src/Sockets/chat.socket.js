@@ -95,6 +95,7 @@ async function deliverMessage(io, conversation, message) {
 
 function initializeSocket(server, frontendOrigin) {
     const io = new Server(server, {
+        maxHttpBufferSize: 16 * 1024,
         cors: { origin: frontendOrigin || false, credentials: true },
          
         allowRequest: (request, callback) => {

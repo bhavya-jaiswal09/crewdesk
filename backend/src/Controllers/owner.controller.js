@@ -9,10 +9,14 @@ const { safeUser, createManagedUser } = require("../Utils/managedUser")
 const { getPaginationParams, getPaginationMetadata } = require("../Utils/pagination")
 
 const createOrg = async(req,res)=>{
-    const {name, isActive} = req.body
+    const {name, isActive} = req.body ?? {}
 
-    if(!name || !name.trim() || name.trim().length > 100){
+    if(typeof name !== "string" || !name.trim() || name.trim().length > 100){
         throw new AppError(400, "Invalid Name")
+    }
+
+    if (isActive !== undefined && typeof isActive !== "boolean") {
+        throw new AppError(400, "Invalid organization status")
     }
 
     const createdOrg = await Organization.create({

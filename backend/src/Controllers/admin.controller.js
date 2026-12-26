@@ -16,9 +16,9 @@ const relationshipTransaction = {
 }
 
 const addTeam = async(req,res) =>{
-    const {name} = req.body
+    const {name} = req.body ?? {}
 
-    if(!name.trim() || name.trim().length > 50){
+    if(typeof name !== "string" || !name.trim() || name.trim().length > 50){
         throw new AppError(400, "Name is Invalid")
     }
 
@@ -423,21 +423,21 @@ const createTask = async(req,res)=>{
 
     const organizationId = req.user.organizationId._id
 
-    const {title, description, status, priority} = req.body
+    const {title, description, status, priority} = req.body ?? {}
 
-    if(!title || !title.trim() || title.trim().length > 100){
+    if(typeof title !== "string" || !title.trim() || title.trim().length > 100){
         throw new AppError(400, "Invalid title")
     }
 
-    if(!description || !description.trim() || description.trim().length > 300){
+    if(typeof description !== "string" || !description.trim() || description.trim().length > 300){
         throw new AppError(400, "Invalid description")
     }
 
-    if(!status || !status.trim() || !["todo", "in-progress", "completed"].includes(status.trim())){
+    if(typeof status !== "string" || !status.trim() || !["todo", "in-progress", "completed"].includes(status.trim())){
         throw new AppError(400, "Invalid status")
     }
 
-    if(!priority || !priority.trim() || !["low", "medium", "high"].includes(priority.trim()))
+    if(typeof priority !== "string" || !priority.trim() || !["low", "medium", "high"].includes(priority.trim()))
     {
         throw new AppError(400, "Invalid priority")
     }
@@ -603,27 +603,27 @@ const updateTask = async(req,res)=>{
         throw new AppError(400, "Invalid ID")
     }
 
-    const{title, description, status, priority, teamId, assignedTo} = req.body
+    const{title, description, status, priority, teamId, assignedTo} = req.body ?? {}
 
-    if(!title || !title.trim() || title.trim().length > 100)
+    if(typeof title !== "string" || !title.trim() || title.trim().length > 100)
     {
         throw new AppError(400, "Invalid title")
     }
 
 
-    if(!description || !description.trim() || description.trim().length > 300)
+    if(typeof description !== "string" || !description.trim() || description.trim().length > 300)
     {
         throw new AppError(400, "Invalid description")
     }
 
 
-    if(!status || !status.trim() || !["todo", "in-progress", "completed"].includes(status.trim()))
+    if(typeof status !== "string" || !status.trim() || !["todo", "in-progress", "completed"].includes(status.trim()))
     {
         throw new AppError(400, "Invalid status")
     }
 
 
-    if(!priority || !priority.trim() || !["low", "medium", "high"].includes(priority.trim()))
+    if(typeof priority !== "string" || !priority.trim() || !["low", "medium", "high"].includes(priority.trim()))
     {
         throw new AppError(400, "Invalid priority")
     }

@@ -68,6 +68,8 @@ export const signIn = (credentials) => async (dispatch, getState) => {
     if (status === 403) {
       message =
         'This account or its organization is unavailable. Contact your administrator.'
+    } else if (status === 429) {
+      message = 'Too many sign-in attempts. Try again in a minute.'
     } else if ([400, 401, 404].includes(status)) {
       message = 'Check your email and password and try again.'
     }

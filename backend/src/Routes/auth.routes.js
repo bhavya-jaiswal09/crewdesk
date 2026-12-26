@@ -9,8 +9,22 @@ const { isLoggedIn, assertAccountActive, readSessionToken } = require("../Middle
 const { isOrganizationActive, assertOrganizationActive } = require("../Middlewares/isOrgActive")
 const { withChatLock } = require("../Utils/chatLock")
 const router = express.Router()
+const loginAttempts = new Map()
+const fallbackHash = bcrypt.hashSync(randomUUID(), 10)
+
+function cookieOptions() {
+    return { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/" }
+}
 
 router.post("/login",async(req,res)=>{
+    const ip = req.ip
+    if (ip) {
+        const attempts = loginAttempts.get(ip) ?? 0
+        if (attempts >= 20) throw new AppError(429, "Too many sign-in attempts. Try again in a minute.")
+        if (attempts === 0) setTimeout(() => loginAttempts.delete(ip), 60000).unref()
+        loginAttempts.set(ip, attempts + 1)
+    }
+
     const {email,password} = req.body ?? {}
 
     if(typeof email !== "string" || !email.trim() || typeof password !== "string" || !password){
@@ -19,13 +33,9 @@ router.post("/login",async(req,res)=>{
 
     const foundUser = await User.findOne({email}).select("+password")
 
-    if(!foundUser){
-        throw new AppError(404, "User does not exist")
-    }
-
-    const isPasswordCorrect = await bcrypt.compare(password, foundUser.password)
-    if(!isPasswordCorrect){
-        throw new AppError(400, "Invalid Credential")
+    const isPasswordCorrect = await bcrypt.compare(password, foundUser?.password ?? fallbackHash)
+    if(!foundUser || !isPasswordCorrect){
+        throw new AppError(400, "Invalid credentials")
     }
 
     assertAccountActive(foundUser)
@@ -40,10 +50,8 @@ router.post("/login",async(req,res)=>{
     res
     .status(200)
     .cookie("token",token, {
-        maxAge : 24*60*60*1000,
-        httpOnly : true,
-        sameSite : "strict",
-        //secure : true
+        ...cookieOptions(),
+        maxAge : 24*60*60*1000
     })
     .json({
         message : "user logged in"
@@ -82,7 +90,7 @@ router.post("/logout", async (req,res)=>{
 
     res
     .status(200)
-    .clearCookie("token")
+    .clearCookie("token", cookieOptions())
     .json({
         message : "user logged out"
     })
