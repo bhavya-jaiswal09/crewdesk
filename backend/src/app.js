@@ -1,5 +1,6 @@
 require("dotenv").config()
 const http = require("node:http")
+const path = require("node:path")
 const express = require("express")
 const mongoose = require("mongoose")
 const {AuthRouter} = require("./Routes/auth.routes")
@@ -39,6 +40,19 @@ app.use("/api/employee", EmployeeRouter)
 app.use("/api/analytics", AnalyticsRouter)
 app.use("/api/chat", ChatRouter)
 
+if (process.env.NODE_ENV === "production") {
+    const frontendDist = path.resolve(__dirname, "../../frontend/dist")
+
+    // Keep unmatched API and Socket.IO requests out of the React fallback.
+    app.use(["/api", "/socket.io"], (_req, res) => res.sendStatus(404))
+    app.use(express.static(frontendDist))
+    app.get("/{*splat}", (req, res, next) => {
+        const segments = req.params.splat ?? []
+        if (segments[0] === "assets" || path.posix.extname(segments.join("/"))) return next()
+        res.sendFile(path.join(frontendDist, "index.html"))
+    })
+}
+
 mongoose.connect(process.env.DB_URL)
 .then(async ()=>{
     // Wait for the chat and session indexes even when autoIndex is disabled.
@@ -50,7 +64,7 @@ mongoose.connect(process.env.DB_URL)
 
     const PORT = process.env.PORT || 8080
     app.locals.io = initializeSocket(server, frontendOrigin)
-    server.listen(PORT,()=>{
+    server.listen(PORT, "0.0.0.0", ()=>{
         console.log("server is running on port", PORT)
     })
 })

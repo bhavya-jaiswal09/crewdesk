@@ -64,14 +64,14 @@ test("real MongoDB, HTTP, Socket.IO and legacy rollout", {
     const replicaSet = database
     const secret = randomUUID()
     const password = randomUUID()
-    const frontendPort = await freePort()
+    const apiPort = await freePort()
     const protocol = process.env.CREWDESK_TEST_OPENSSL && process.env.CREWDESK_TEST_BROWSER ? "https" : "http"
+    const frontendPort = protocol === "https" ? await freePort() : apiPort
     const origin = protocol + "://127.0.0.1:" + frontendPort
     const sockets = []
     let mongod, backend, bootstrap
     try {
         const port = await freePort()
-        const apiPort = await freePort()
         await fs.mkdir(path.join(directory, "db"))
         mongod = spawn(executable, ["--bind_ip", "127.0.0.1", "--port", String(port),
             "--dbpath", path.join(directory, "db"), "--replSet", replicaSet,
@@ -135,6 +135,41 @@ test("real MongoDB, HTTP, Socket.IO and legacy rollout", {
                 signal: AbortSignal.timeout(5000) })
         }
         await until(async () => (await request("/auth/me")).status === 400, "Backend did not become ready")
+
+        const indexPath = path.join(__dirname, "../../frontend/dist/index.html")
+        const indexHtml = await fs.readFile(indexPath).catch(error => {
+            if (error.code !== "ENOENT") throw error
+            return null
+        })
+        await t.test("Express serves the React build and keeps API, socket and asset requests separate", {
+            skip: indexHtml === null && "Build the frontend to test production static serving"
+        }, async () => {
+            for (const route of ["/", "/owner/administrators", "/admin/messages", "/employee/tasks"]) {
+                const response = await fetch(base + route)
+                assert.equal(response.status, 200, route)
+                assert.match(response.headers.get("content-type"), /^text\/html/)
+                assert.deepEqual(Buffer.from(await response.arrayBuffer()), indexHtml)
+            }
+            const asset = indexHtml.toString("utf8").match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1]
+            assert.ok(asset, "The built HTML must reference its JavaScript bundle")
+            const script = await fetch(base + asset)
+            assert.equal(script.status, 200)
+            assert.match(script.headers.get("content-type"), /javascript/)
+            assert.deepEqual(Buffer.from(await script.arrayBuffer()),
+                await fs.readFile(path.join(path.dirname(indexPath), asset.slice(1))))
+
+            const api = await request("/auth/me")
+            assert.equal(api.status, 400)
+            assert.match(api.headers.get("content-type"), /^application\/json/)
+            for (const route of ["/api/unknown", "/socket.io", "/assets/missing", "/missing.js", "/missing.js/"]) {
+                const response = await fetch(base + route)
+                assert.equal(response.status, 404, route)
+                assert.doesNotMatch(await response.text(), /<div id="root">/, route)
+            }
+            const invalidHandshake = await fetch(base + "/socket.io/", { headers: { Origin: origin } })
+            assert.equal(invalidHandshake.status, 400)
+            assert.match(invalidHandshake.headers.get("content-type"), /^application\/json/)
+        })
         async function login(user, status = 200, suppliedPassword = password) {
             const response = await request("/auth/login", { method: "POST", body: {
                 email: user.email, password: suppliedPassword

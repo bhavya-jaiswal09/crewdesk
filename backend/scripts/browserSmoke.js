@@ -16,7 +16,7 @@ async function browserSmoke({ directory, origin, frontendPort, api, users, passw
     const previewArgs = [path.join(frontendRoot, "node_modules/vite/bin/vite.js"),
         "preview", "--host", "127.0.0.1", "--strictPort", "--port", String(frontendPort)]
     const chromeTls = []
-    let certificate
+    let certificate, preview
     if (origin.startsWith("https:")) {
         const keyPath = path.join(directory, "fixture-key.pem")
         const certPath = path.join(directory, "fixture-cert.pem")
@@ -31,13 +31,14 @@ async function browserSmoke({ directory, origin, frontendPort, api, users, passw
         const config = path.join(directory, "preview.cjs")
         await fs.writeFile(config, "module.exports = " + JSON.stringify({ preview: {
             https: { key: await fs.readFile(keyPath, "utf8"), cert: certificate },
-            proxy: { "/api": api, "/socket.io/": { target: api, ws: true } }
+            // Use Vite only as the local TLS proxy. Express serves every route and asset.
+            proxy: { "/": { target: api, ws: true } }
         } }))
         previewArgs.push("--config", config)
+        preview = spawn(process.execPath, previewArgs, {
+            cwd: frontendRoot, stdio: "ignore", windowsHide: true
+        })
     }
-    const preview = spawn(process.execPath, previewArgs, {
-        cwd: frontendRoot, env: { ...process.env, CREWDESK_API_TARGET: api }, stdio: "ignore", windowsHide: true
-    })
     let browser, connection
     try {
         await until(async () => certificate ? new Promise((resolve, reject) => {
@@ -45,7 +46,7 @@ async function browserSmoke({ directory, origin, frontendPort, api, users, passw
                 response.resume()
                 resolve(response.statusCode === 200)
             }).on("error", reject)
-        }) : (await fetch(origin)).ok, "Vite preview did not start. Build the frontend first.")
+        }) : (await fetch(origin)).ok, "Express did not serve the frontend. Build it before running the browser test.")
         const profile = path.join(directory, "browser")
         browser = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-extensions",
             "--no-first-run", ...chromeTls, "--user-data-dir=" + profile, "--remote-debugging-port=0", "about:blank"],
@@ -117,6 +118,15 @@ async function browserSmoke({ directory, origin, frontendPort, api, users, passw
             const overview = "/" + user.role + "/overview"
             await until(() => evaluate("location.pathname === " + JSON.stringify(overview)),
                 "Login redirection failed for " + user.role)
+            const heading = user.role === "owner" ? "Administrators" : "Messages"
+            const dashboardLoaded = "document.querySelector('main h1')?.textContent.trim() === " + JSON.stringify(heading)
+            await navigate(destination)
+            await until(() => evaluate(dashboardLoaded), "Direct dashboard URL did not render for " + user.role)
+            await call("Page.reload")
+            await until(() => evaluate("performance.getEntriesByType('navigation')[0]?.type === 'reload' && " +
+                "location.pathname === " + JSON.stringify(destination) + " && " + dashboardLoaded),
+                "Dashboard refresh did not restore the session for " + user.role)
+            await navigate(overview)
             assert.equal(await evaluate("document.cookie.includes('token=')"), false)
             if (user.role === "owner") assert.equal(activeSockets.size, 0)
             else await until(() => activeSockets.size === 1, "Expected one browser chat connection")

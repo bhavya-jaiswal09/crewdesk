@@ -11,6 +11,25 @@ Use [the backend environment template](../backend/.env.example) for local setup.
 - Take a tested database backup before rollout. If deployment fails, keep chat unavailable while restoring a compatible application version. Restore data from backup only after reviewing new writes and recovery requirements.
 - Run the automated checks and complete the applicable browser and production-like smoke tests before release.
 
+## Render Free Web Service
+
+- Use a single Node web service in Singapore, with branch `main` and the repository root as the root directory. Select Node 22 LTS using Render's `NODE_VERSION` setting.
+- Build command
+
+  ```sh
+  npm ci --prefix backend && npm ci --include=dev --prefix frontend && npm run build --prefix frontend
+  ```
+
+- Start command
+
+  ```sh
+  npm run prod --prefix backend
+  ```
+
+- Set `NODE_ENV=production`, `FRONTEND_ORIGIN` to the exact public HTTPS origin, and `DB_URL` and `JWT_SECRET` as server-side secrets. Use Render's assigned `PORT`. Express serves `frontend/dist`, `/api` and `/socket.io/` from the same listener. Leave the Health Check Path blank to use Render's default TCP probe. [Render web services](https://render.com/docs/web-services) · [Render health checks](https://render.com/docs/health-checks)
+- If Atlas restricts incoming IPs, add the service's Render outbound IP ranges to the Atlas access list. Verify database connectivity, index permissions, session cookies, WebSocket upgrades, and client IP handling through the live proxy before public access. [Render outbound IPs](https://render.com/docs/outbound-ip-addresses)
+- **Public chat remains blocked by overlapping deployments.** Render can start the replacement before terminating the old instance, even when the service is configured for a single instance. Established sockets can still reach the old process while new requests go to the replacement. Chat locks and Socket.IO rooms are process-local. Turn off On Commit auto-deploy. Manual deploys still overlap. Before opening public chat, verify a stop-before-start release procedure or another way to prevent chat sends and permission changes across the overlap. [Render deploy lifecycle](https://render.com/docs/deploys#zero-downtime-deploys) · [Render WebSocket shutdown](https://render.com/docs/websocket#handling-instance-shutdown)
+
 ## Legacy employee membership boundaries
 
 1. Take a backup. Pause chat writes and team membership changes, including external writers. Stopping the application during rollout is the simplest way to enforce the pause.
@@ -38,6 +57,6 @@ $env:CREWDESK_TEST_SCREENSHOTS = Join-Path $env:TEMP ('crewdesk-screenshots-' + 
 npm.cmd test
 ```
 
-The browser test uses Vite preview, the isolated replica set and fixture accounts. It covers three viewport widths, dashboard mutations, chat recovery and cross-tab state. Set `CREWDESK_TEST_OPENSSL` to an absolute OpenSSL executable path to use a temporary HTTPS origin and WebSocket proxy. Chrome trusts only the temporary certificate public key for this run. The deployment proxy, certificate, client-IP forwarding and target MongoDB still require verification on the selected host.
+The browser test uses the production Express routes, the isolated replica set and fixture accounts. It covers direct dashboard URLs, refresh, three viewport widths, dashboard mutations, chat recovery and cross-tab state. Set `CREWDESK_TEST_OPENSSL` to an absolute OpenSSL executable path to use Vite preview as a temporary HTTPS and WebSocket proxy to Express. Chrome trusts only the temporary certificate public key for this run. The deployment proxy, certificate, client-IP forwarding and target MongoDB still require verification on the selected host.
 
 Leave `CREWDESK_TEST_SKIP_MUTATIONS` and `CREWDESK_TEST_SKIP_RECOVERY` unset for release checks. In the current test harness, the first flag bypasses dashboard mutations and the browser recovery and multi-tab scenarios. The second flag bypasses the final multi-tab logout assertions. The flags are intended for focused test runs.
