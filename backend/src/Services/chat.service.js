@@ -1,3 +1,4 @@
+const mongoose = require("mongoose")
 const { Conversation } = require("../Models/Conversation.schema")
 const { ConversationReadState } = require("../Models/ConversationReadState.schema")
 const { Message } = require("../Models/Message.schema")
@@ -48,6 +49,58 @@ async function findAuthorizedConversation(user, id) {
     const details = conversation && await conversationDetails(conversation, user)
     if (!details) throw new AppError(404, "Conversation not found")
     return conversation
+}
+
+async function findDirectConversationForSend(user, id) {
+    const conversation = await Conversation.findOne({
+        _id: id, organizationId: user.organizationId._id
+    }).lean()
+    const details = conversation && await conversationDetails(conversation, user)
+    if (!details) throw new AppError(404, "Conversation not found")
+    if (conversation.type !== "direct") throw new AppError(409, "Only direct messages can be sent")
+    if (details.readOnly) throw new AppError(409, "Conversation is read-only")
+    return conversation
+}
+
+async function saveDirectMessage(conversation, senderId, content, clientMessageId) {
+    const scope = {
+        organizationId: conversation.organizationId,
+        conversationId: conversation._id,
+        senderId,
+        clientMessageId
+    }
+    function useExisting(message) {
+        if (message.content !== content) throw new AppError(409, "Message ID already used with different content")
+        return { message, created: false }
+    }
+
+    const existing = await Message.findOne(scope).lean()
+    if (existing) return useExisting(existing)
+
+    await Message.init()
+    // The organization lock keeps timestamps in commit order for direct sends.
+    const createdAt = new Date(Math.max(Date.now(), (conversation.lastMessageAt?.getTime() ?? 0) + 1))
+    try {
+        const message = await mongoose.connection.transaction(async session => {
+            const saved = await new Message({ ...scope, content, createdAt }).save({ session })
+            const activity = await Conversation.updateOne(
+                { _id: conversation._id, organizationId: conversation.organizationId, type: "direct" },
+                { $max: { lastMessageAt: saved.createdAt } },
+                { session }
+            )
+            if (activity.matchedCount !== 1) throw new AppError(404, "Conversation not found")
+            return saved
+        }, {
+            readConcern: { level: "snapshot" },
+            writeConcern: { w: "majority" }
+        })
+        return { message, created: true }
+    } catch (error) {
+        if (error.code !== 11000) throw error
+        const existing = await Message.findOne(scope).lean()
+        if (!existing) throw error
+        return useExisting(existing)
+    }
 }
 
 function visibleMessageScope(conversation, user) {
@@ -154,8 +207,10 @@ module.exports = {
     canAccessTeam,
     countUnreadMessages,
     findAuthorizedConversation,
+    findDirectConversationForSend,
     getOrCreateConversation,
     isDirectParticipant,
     messagePositionFilter,
+    saveDirectMessage,
     visibleMessageScope
 }

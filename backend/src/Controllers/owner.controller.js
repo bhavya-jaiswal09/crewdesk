@@ -1,3 +1,4 @@
+const { withChatLock } = require("../Utils/chatLock")
 const mongoose = require("mongoose")
 const {AppError} = require("../Utils/AppError")
 const {Organization} = require("../Models/Organization.schema")
@@ -130,17 +131,19 @@ const deleteOrg = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const data = await Organization.findByIdAndUpdate(id,{isActive:false},{returnDocument:"after"})
+    return withChatLock(id, async () => {
+        const data = await Organization.findByIdAndUpdate(id,{isActive:false},{returnDocument:"after"})
 
-    if(!data){
-        throw new AppError(404, "Organization does not exist")
-    }
-    req.app?.locals?.io?.in("organization:" + data._id).disconnectSockets(true)
+        if(!data){
+            throw new AppError(404, "Organization does not exist")
+        }
+        req.app?.locals?.io?.in("organization:" + data._id).disconnectSockets(true)
 
-    res.status(200)
-    .json({
-        message : "Organization Deleted",
-        data
+        res.status(200)
+        .json({
+            message : "Organization Deleted",
+            data
+        })
     })
 }
 
@@ -162,19 +165,21 @@ const updateOrg = async(req,res)=>{
 
     const changes = { name: name.trim() }
     if (isActive !== undefined) changes.isActive = isActive
-    const updatedOrganization = await Organization.findByIdAndUpdate(id, changes, {
-        runValidators: true, returnDocument: "after"
-    })
+    return withChatLock(id, async () => {
+        const updatedOrganization = await Organization.findByIdAndUpdate(id, changes, {
+            runValidators: true, returnDocument: "after"
+        })
 
-    if(!updatedOrganization){
-        throw new AppError(404,"Organization does not exist")
-    }
-    if (isActive === false) req.app?.locals?.io?.in("organization:" + updatedOrganization._id).disconnectSockets(true)
+        if(!updatedOrganization){
+            throw new AppError(404,"Organization does not exist")
+        }
+        if (isActive === false) req.app?.locals?.io?.in("organization:" + updatedOrganization._id).disconnectSockets(true)
 
-    res.status(200)
-    .json({
-        message:"Organization updated",
-        data : updatedOrganization
+        res.status(200)
+        .json({
+            message:"Organization updated",
+            data : updatedOrganization
+        })
     })
 }
 
@@ -354,20 +359,24 @@ const activateAdmin = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const foundUser = await User.findOne({ _id: id, role: "admin" })
+    const target = await User.findOne({ _id: id, role: "admin" })
 
-    if(!foundUser){
+    if(!target){
         throw new AppError(404,"User does not exists")
     }
 
-    foundUser.isActive = true
+    return withChatLock(target.organizationId, async () => {
+        const foundUser = await User.findOne({ _id: id, role: "admin", organizationId: target.organizationId })
+        if (!foundUser) throw new AppError(404, "User does not exists")
+        foundUser.isActive = true
 
-    await foundUser.save()
+        await foundUser.save()
 
-    res.status(200)
-    .json({
-        message : `${foundUser.name} activated successfully`,
-        data : safeUser(foundUser)
+        res.status(200)
+        .json({
+            message : `${foundUser.name} activated successfully`,
+            data : safeUser(foundUser)
+        })
     })
 }
 
@@ -379,21 +388,25 @@ const deactivateAdmin = async(req,res) =>{
         throw new AppError(400, "Invalid Id")
     }
 
-    const foundUser = await User.findOne({ _id: id, role: "admin" })
+    const target = await User.findOne({ _id: id, role: "admin" })
 
-    if(!foundUser){
+    if(!target){
         throw new AppError(404, "User does not exists")
     }
 
-    foundUser.isActive = false
+    return withChatLock(target.organizationId, async () => {
+        const foundUser = await User.findOne({ _id: id, role: "admin", organizationId: target.organizationId })
+        if (!foundUser) throw new AppError(404, "User does not exists")
+        foundUser.isActive = false
 
-    await foundUser.save()
-    req.app?.locals?.io?.in("user:" + foundUser._id).disconnectSockets(true)
+        await foundUser.save()
+        req.app?.locals?.io?.in("user:" + foundUser._id).disconnectSockets(true)
 
-    res.status(200)
-    .json({
-        message : `${foundUser.name} deactivated successfully`,
-        data : safeUser(foundUser)
+        res.status(200)
+        .json({
+            message : `${foundUser.name} deactivated successfully`,
+            data : safeUser(foundUser)
+        })
     })
 }
 

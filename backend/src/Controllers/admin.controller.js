@@ -1,3 +1,4 @@
+const { withChatLock } = require("../Utils/chatLock")
 const mongoose = require("mongoose")
 const { Team } = require("../Models/Team.schema")
 const {AppError} = require("../Utils/AppError")
@@ -113,23 +114,25 @@ const deleteTeam = async(req,res)=>{
         throw new AppError(400,"Invalid Id")
     }
 
-    const foundTeam = await Team.findOne({
-        _id : id,
-        organizationId : req.user.organizationId._id
-    })
+    return withChatLock(req.user.organizationId._id, async () => {
+        const foundTeam = await Team.findOne({
+            _id : id,
+            organizationId : req.user.organizationId._id
+        })
 
-    if(!foundTeam){
-        throw new AppError(404,"Team does not exists")
-    }
+        if(!foundTeam){
+            throw new AppError(404,"Team does not exists")
+        }
 
-    foundTeam.isActive = false
-    await foundTeam.save()
-    req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
+        foundTeam.isActive = false
+        await foundTeam.save()
+        req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
 
-    res.status(200)
-    .json({
-        message : "Team deleted successfully",
-        //data : foundTeam
+        res.status(200)
+        .json({
+            message : "Team deleted successfully",
+            //data : foundTeam
+        })
     })
 }
 
@@ -152,23 +155,25 @@ const updateTeam = async(req,res)=>{
         changes.isActive = isActive
     }
 
-    const foundTeam = await Team.findOneAndUpdate(
-        { _id: id, organizationId: req.user.organizationId._id },
-        { $set: changes },
-        { runValidators: true, returnDocument: "after" }
-    )
+    return withChatLock(req.user.organizationId._id, async () => {
+        const foundTeam = await Team.findOneAndUpdate(
+            { _id: id, organizationId: req.user.organizationId._id },
+            { $set: changes },
+            { runValidators: true, returnDocument: "after" }
+        )
 
-    if(!foundTeam){
-        throw new AppError(404,"team does not exists")
-    }
-    if (isActive !== undefined) {
-        req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
-    }
+        if(!foundTeam){
+            throw new AppError(404,"team does not exists")
+        }
+        if (isActive !== undefined) {
+            req.app?.locals?.io?.to("organization:" + req.user.organizationId._id).emit("chat:access-changed")
+        }
 
-    res.status(200)
-    .json({
-        message : "Team updated",
-        data : foundTeam
+        res.status(200)
+        .json({
+            message : "Team updated",
+            data : foundTeam
+        })
     })
 }
 
@@ -328,24 +333,26 @@ const deleteEmployee = async(req,res)=>{
         throw new AppError(400, "Invalid Id")
     }
 
-    const foundEmployee = await User.findOne({
-        _id : employeeId,
-        organizationId : req.user.organizationId._id,
-        role : "employee"
-    })
+    return withChatLock(req.user.organizationId._id, async () => {
+        const foundEmployee = await User.findOne({
+            _id : employeeId,
+            organizationId : req.user.organizationId._id,
+            role : "employee"
+        })
 
-    if(!foundEmployee){
-        throw new AppError(404,"User does not exists")
-    }
+        if(!foundEmployee){
+            throw new AppError(404,"User does not exists")
+        }
 
-    foundEmployee.isActive = false
+        foundEmployee.isActive = false
 
-    await foundEmployee.save()
-    req.app?.locals?.io?.in("user:" + foundEmployee._id).disconnectSockets(true)
+        await foundEmployee.save()
+        req.app?.locals?.io?.in("user:" + foundEmployee._id).disconnectSockets(true)
 
-    res.status(200)
-    .json({
-        message : "User deleted"
+        res.status(200)
+        .json({
+            message : "User deleted"
+        })
     })
 }
 
@@ -357,46 +364,48 @@ const updateEmployee = async (req, res) => {
     if (isActive !== undefined && typeof isActive !== "boolean") throw new AppError(400, "Invalid account status")
 
     const organizationId = req.user.organizationId._id
-    const scope = { _id: employeeId, organizationId, role: "employee" }
-    if (teamId === undefined) {
-        const employee = isActive === undefined
-            ? await User.findOne(scope)
-            : await User.findOneAndUpdate(scope, { isActive }, { runValidators: true, returnDocument: "after" })
-        if (!employee) throw new AppError(404, "Employee not found")
-        if (isActive === false) req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
-        return res.status(200).json({ message: "User Updated", data: safeUser(employee) })
-    }
-
-    const { employee, moving } = await mongoose.connection.transaction(async (session) => {
-        const current = await lockEmployee(scope, session)
-        if (!current) throw new AppError(404, "Employee not found")
-
-        const moving = !current.teamId?.equals(teamId)
-        const team = await lockOrganizationTeam(teamId, organizationId, session, moving)
-        if (moving) {
-            const unfinishedTask = await Task.exists({
-                organizationId, assignedTo: current._id, status: { $ne: "completed" }
-            }).session(session)
-            if (unfinishedTask) throw new AppError(409, "Complete or reassign unfinished tasks before changing teams")
+    return withChatLock(organizationId, async () => {
+        const scope = { _id: employeeId, organizationId, role: "employee" }
+        if (teamId === undefined) {
+            const employee = isActive === undefined
+                ? await User.findOne(scope)
+                : await User.findOneAndUpdate(scope, { isActive }, { runValidators: true, returnDocument: "after" })
+            if (!employee) throw new AppError(404, "Employee not found")
+            if (isActive === false) req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
+            return res.status(200).json({ message: "User Updated", data: safeUser(employee) })
         }
 
-        const changes = {}
-        if (moving) {
-            changes.teamId = team._id
-            changes.teamJoinedAt = new Date()
-        }
-        if (isActive !== undefined) changes.isActive = isActive
-        if (!moving && isActive === undefined) return { employee: current, moving }
-        const employee = await User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
-        return { employee, moving }
-    }, relationshipTransaction)
+        const { employee, moving } = await mongoose.connection.transaction(async (session) => {
+            const current = await lockEmployee(scope, session)
+            if (!current) throw new AppError(404, "Employee not found")
 
-    if (isActive === false) {
-        req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
-    } else if (moving) {
-        req.app?.locals?.io?.to("user:" + employee._id).emit("chat:access-changed")
-    }
-    res.status(200).json({ message: "User Updated", data: safeUser(employee) })
+            const moving = !current.teamId?.equals(teamId)
+            const team = await lockOrganizationTeam(teamId, organizationId, session, moving)
+            if (moving) {
+                const unfinishedTask = await Task.exists({
+                    organizationId, assignedTo: current._id, status: { $ne: "completed" }
+                }).session(session)
+                if (unfinishedTask) throw new AppError(409, "Complete or reassign unfinished tasks before changing teams")
+            }
+
+            const changes = {}
+            if (moving) {
+                changes.teamId = team._id
+                changes.teamJoinedAt = new Date()
+            }
+            if (isActive !== undefined) changes.isActive = isActive
+            if (!moving && isActive === undefined) return { employee: current, moving }
+            const employee = await User.findOneAndUpdate(scope, changes, { runValidators: true, returnDocument: "after", session })
+            return { employee, moving }
+        }, relationshipTransaction)
+
+        if (isActive === false) {
+            req.app?.locals?.io?.in("user:" + employee._id).disconnectSockets(true)
+        } else if (moving) {
+            req.app?.locals?.io?.to("user:" + employee._id).emit("chat:access-changed")
+        }
+        res.status(200).json({ message: "User Updated", data: safeUser(employee) })
+    })
 }
 
 // admin APIs for Task

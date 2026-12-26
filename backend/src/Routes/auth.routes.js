@@ -7,6 +7,7 @@ const { User } = require("../Models/User.schema")
 const { RevokedSession } = require("../Models/RevokedSession.schema")
 const { isLoggedIn, assertAccountActive, readSessionToken } = require("../Middlewares/isLoggedIn")
 const { isOrganizationActive, assertOrganizationActive } = require("../Middlewares/isOrgActive")
+const { withChatLock } = require("../Utils/chatLock")
 const router = express.Router()
 
 router.post("/login",async(req,res)=>{
@@ -60,16 +61,23 @@ router.post("/logout", async (req,res)=>{
 
     if (claims) {
         try {
-            await RevokedSession.updateOne(
-                { sessionId: claims.jti },
-                { $setOnInsert: { expiresAt: new Date(claims.exp * 1000) } },
-                { upsert: true, runValidators: true }
-            )
-        } catch (error) {
-            // A concurrent logout may have inserted this session first.
-            if (error.code !== 11000) throw new AppError(503, "Could not log out. Try again.")
+            const user = await User.findById(claims._id).select("organizationId").lean()
+            await withChatLock(user?.organizationId, async () => {
+                try {
+                    await RevokedSession.updateOne(
+                        { sessionId: claims.jti },
+                        { $setOnInsert: { expiresAt: new Date(claims.exp * 1000) } },
+                        { upsert: true, runValidators: true }
+                    )
+                } catch (error) {
+                    // A concurrent logout may have inserted this session first.
+                    if (error.code !== 11000) throw error
+                }
+                req.app?.locals?.io?.in("session:" + claims.jti).disconnectSockets(true)
+            })
+        } catch {
+            throw new AppError(503, "Could not log out. Try again.")
         }
-        req.app?.locals?.io?.in("session:" + claims.jti).disconnectSockets(true)
     }
 
     res

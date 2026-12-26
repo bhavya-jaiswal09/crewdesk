@@ -45,6 +45,10 @@ test("real Socket.IO connections use cookie identity, origin checks and expiry c
     })
     const lookup = t.mock.method(User, "findById", id => ({
         select() { return this },
+        async lean() {
+            const user = users.find(user => user._id === id)
+            return user && { organizationId: user.organizationId?._id }
+        },
         async populate() {
             if (id === "database-error") throw new Error("private fixture database error")
             return users.find(user => user._id === id)
