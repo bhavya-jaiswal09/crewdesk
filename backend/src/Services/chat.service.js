@@ -51,18 +51,26 @@ async function findAuthorizedConversation(user, id) {
     return conversation
 }
 
-async function findDirectConversationForSend(user, id) {
+async function findConversationForSend(user, id) {
     const conversation = await Conversation.findOne({
         _id: id, organizationId: user.organizationId._id
     }).lean()
     const details = conversation && await conversationDetails(conversation, user)
     if (!details) throw new AppError(404, "Conversation not found")
-    if (conversation.type !== "direct") throw new AppError(409, "Only direct messages can be sent")
     if (details.readOnly) throw new AppError(409, "Conversation is read-only")
     return conversation
 }
 
-async function saveDirectMessage(conversation, senderId, content, clientMessageId) {
+async function getTeamJoinBoundary(organizationId, teamId, session) {
+    const conversation = await Conversation.findOne({ organizationId, type: "team", teamId })
+        .select("_id").session(session).lean()
+    if (!conversation) return new Date()
+    const latest = await Message.findOne({ organizationId, conversationId: conversation._id })
+        .sort({ createdAt: -1, _id: -1 }).select("createdAt").session(session).lean()
+    return new Date(Math.max(Date.now(), latest?.createdAt.getTime() ?? 0))
+}
+
+async function saveMessage(conversation, senderId, content, clientMessageId) {
     const scope = {
         organizationId: conversation.organizationId,
         conversationId: conversation._id,
@@ -78,13 +86,21 @@ async function saveDirectMessage(conversation, senderId, content, clientMessageI
     if (existing) return useExisting(existing)
 
     await Message.init()
-    // The organization lock keeps timestamps in commit order for direct sends.
-    const createdAt = new Date(Math.max(Date.now(), (conversation.lastMessageAt?.getTime() ?? 0) + 1))
+    let previousTime = conversation.lastMessageAt?.getTime() ?? 0
+    if (conversation.type === "team") {
+        const latestJoin = await User.findOne({
+            organizationId: conversation.organizationId, role: "employee",
+            teamId: conversation.teamId, teamJoinedAt: { $type: "date" }
+        }).sort({ teamJoinedAt: -1 }).select("teamJoinedAt").lean()
+        previousTime = Math.max(previousTime, latestJoin?.teamJoinedAt.getTime() ?? 0)
+    }
+    // Keep messages after both the previous activity and any current team join boundary.
+    const createdAt = new Date(Math.max(Date.now(), previousTime + 1))
     try {
         const message = await mongoose.connection.transaction(async session => {
             const saved = await new Message({ ...scope, content, createdAt }).save({ session })
             const activity = await Conversation.updateOne(
-                { _id: conversation._id, organizationId: conversation.organizationId, type: "direct" },
+                { _id: conversation._id, organizationId: conversation.organizationId, type: conversation.type },
                 { $max: { lastMessageAt: saved.createdAt } },
                 { session }
             )
@@ -207,10 +223,11 @@ module.exports = {
     canAccessTeam,
     countUnreadMessages,
     findAuthorizedConversation,
-    findDirectConversationForSend,
+    findConversationForSend,
     getOrCreateConversation,
+    getTeamJoinBoundary,
     isDirectParticipant,
     messagePositionFilter,
-    saveDirectMessage,
+    saveMessage,
     visibleMessageScope
 }

@@ -7,6 +7,7 @@ const { RevokedSession } = require("../src/Models/RevokedSession.schema")
 const mongoose = require("mongoose")
 const { User } = require("../src/Models/User.schema")
 const { Task } = require("../src/Models/Task.schema")
+const { Conversation } = require("../src/Models/Conversation.schema")
 const { Team } = require("../src/Models/Team.schema")
 const { isLoggedIn } = require("../src/Middlewares/isLoggedIn")
 const { assertOrganizationActive } = require("../src/Middlewares/isOrgActive")
@@ -423,6 +424,11 @@ test("employee task reads and status writes require the same employee and organi
 
 test("assignment and employee management validate target roles, active records and tenant membership", async (t) => {
     const tx = {}
+    t.mock.method(Conversation, "findOne", () => ({
+        select() { return this },
+        session() { return this },
+        async lean() { return null }
+    }))
     const users = [employeeA, employeeB, adminA]
     const teams = [activeTeam, otherTeam, secondTeam]
     const fixtureTask = {
@@ -1061,6 +1067,11 @@ test("organization-wide employee listing rejects invalid supported parameters be
 
 test("employee creation, listing and update return only safe fields", async (t) => {
     const tx = {}
+    t.mock.method(Conversation, "findOne", () => ({
+        select() { return this },
+        session() { return this },
+        async lean() { return null }
+    }))
     const stored = { ...employeeA, organizationId: orgA._id, name: "Fixture Employee", password: "fixture-hash" }
     const transaction = t.mock.method(mongoose.connection, "transaction", async (callback) => callback(tx))
     t.mock.method(Team, "findOne", async (scope) => matches(activeTeam, scope) ? activeTeam : null)

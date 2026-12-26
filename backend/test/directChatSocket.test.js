@@ -15,10 +15,12 @@ const { ConversationReadState } = require("../src/Models/ConversationReadState.s
 const { Organization } = require("../src/Models/Organization.schema")
 const { RevokedSession } = require("../src/Models/RevokedSession.schema")
 const { User } = require("../src/Models/User.schema")
+const { Team } = require("../src/Models/Team.schema")
+const { Task } = require("../src/Models/Task.schema")
 const { AuthRouter } = require("../src/Routes/auth.routes")
 const { ChatRouter } = require("../src/Routes/chat.routes")
 const { initializeSocket } = require("../src/Sockets/chat.socket")
-const { deleteEmployee } = require("../src/Controllers/admin.controller")
+const { deleteEmployee, updateEmployee, updateTeam } = require("../src/Controllers/admin.controller")
 const { updateOrg } = require("../src/Controllers/owner.controller")
 
 const id = () => new mongoose.Types.ObjectId()
@@ -29,11 +31,14 @@ function matches(row, filter) {
         if (key === "$or") return value.some(part => matches(row, part))
         if (value.$in) return value.$in.some(item => same(row[key], item))
         if (value.$ne !== undefined) return !same(row[key], value.$ne)
+        if (value.$type === "date") return row[key] instanceof Date
+        if (value.$gt !== undefined) return row[key] > value.$gt
+        if (value.$lt !== undefined) return row[key] < value.$lt
         return same(row[key], value)
     })
 }
 
-test("direct messages authorize, commit, deduplicate and deliver over real sockets with simulated storage", async t => {
+test("direct and team messages authorize, commit, deduplicate and deliver over real sockets with simulated storage", async t => {
     const previousSecret = process.env.JWT_SECRET
     const secret = "isolated-direct-message-fixture"
     process.env.JWT_SECRET = secret
@@ -45,7 +50,8 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
     const otherOrg = { _id: id(), isActive: true }
     const team = id()
     const makeUser = (role, org = organization, teamId = team) => ({
-        _id: id(), role, organizationId: org._id, teamId, name: role, isActive: true
+        _id: id(), role, organizationId: org._id, teamId, name: role, isActive: true,
+        teamJoinedAt: new Date(0)
     })
     const admin = makeUser("admin")
     const otherAdmin = makeUser("admin")
@@ -66,15 +72,28 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
     const crossOrg = direct(admin, foreign, otherOrg)
     const invalidPeer = direct(admin, foreign)
     const teamConversation = { _id: id(), organizationId: organization._id, type: "team", teamId: team }
-    const conversations = [adminPair, mixed, sameTeam, crossTeam, crossOrg, invalidPeer, teamConversation]
+    const destinationGroup = { ...teamConversation, _id: id(), teamId: otherTeam.teamId }
+    const foreignGroup = { ...teamConversation, _id: id(), organizationId: otherOrg._id, teamId: id() }
+    const teams = [teamConversation, destinationGroup, foreignGroup].map(group => ({
+        _id: group.teamId, organizationId: group.organizationId, name: "Fixture", isActive: true
+    }))
+    const conversations = [adminPair, mixed, sameTeam, crossTeam, crossOrg, invalidPeer, teamConversation,
+        destinationGroup, foreignGroup]
     const messages = []
+    const readStates = []
     const revoked = new Set()
     for (const [model, rows] of [[Conversation, conversations], [Message, messages]]) {
         t.mock.method(model.Query.prototype, "exec", async function () {
             let results = rows.filter(row => matches(row, this.getFilter()))
             if (this.op === "countDocuments") return results.length
             const { sort, limit } = this.getOptions()
-            if (sort) results.sort((a, b) => sort.createdAt * (a.createdAt - b.createdAt))
+            if (sort) results.sort((a, b) => {
+                for (const [field, direction] of Object.entries(sort)) {
+                    if (a[field] < b[field]) return -direction
+                    if (a[field] > b[field]) return direction
+                }
+                return 0
+            })
             if (limit) results = results.slice(0, limit)
             return this.op === "findOne" ? results[0] ?? null : results
         })
@@ -93,21 +112,43 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
         }
     })
     t.mock.method(User, "findOne", scope => {
-        const user = users.find(row => matches(row, scope))
+        const candidates = users.filter(row => matches(row, scope))
         return {
             select() { return this },
-            async lean() { return user ?? null },
+            sort() { candidates.sort((a, b) => b.teamJoinedAt - a.teamJoinedAt); return this },
+            async lean() { return candidates[0] ?? null },
             then(resolve, reject) {
+                const user = candidates[0]
                 return Promise.resolve(user && { ...user, async save() { user.isActive = this.isActive } })
                     .then(resolve, reject)
             }
         }
     })
-    t.mock.method(require("../src/Models/Team.schema").Team, "findOne", () => ({
+    t.mock.method(Team, "findOne", scope => ({
         select() { return this },
-        async lean() { return { _id: team, name: "Fixture", isActive: true } }
+        async lean() { return teams.find(row => matches(row, scope)) }
     }))
-    t.mock.method(ConversationReadState, "findOne", () => ({ lean: async () => null }))
+    t.mock.method(Team, "findOneAndUpdate", async (scope, fields) => {
+        const row = teams.find(team => matches(team, scope))
+        return fields.$set ? Object.assign(row, fields.$set) : row
+    })
+    t.mock.method(User, "findOneAndUpdate", async (scope, fields, { session }) => {
+        const user = users.find(row => matches(row, scope))
+        if (fields.$inc) return user
+        session.employee = user
+        session.employeeChanges = fields
+        return { ...user, ...fields }
+    })
+    t.mock.method(Task, "exists", () => ({ session: async () => null }))
+    t.mock.method(ConversationReadState, "findOne", scope => ({
+        lean: async () => readStates.find(row => matches(row, scope)) ?? null
+    }))
+    t.mock.method(ConversationReadState, "findOneAndUpdate", () => ({ lean: async () => null }))
+    t.mock.method(ConversationReadState, "init", async () => ConversationReadState)
+    t.mock.method(ConversationReadState, "create", async state => {
+        readStates.push(state)
+        return state
+    })
     t.mock.method(RevokedSession, "exists", async ({ sessionId }) => revoked.has(sessionId))
     t.mock.method(RevokedSession, "updateOne", async ({ sessionId }) => { revoked.add(sessionId) })
     t.mock.method(Organization, "findByIdAndUpdate", async (_, changes) => Object.assign(organization, changes))
@@ -128,11 +169,14 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
     t.mock.method(mongoose.connection, "transaction", async work => {
         const session = {}
         const result = await work(session)
-        if (holdCommit) await holdCommit()
-        messages.push(session.message)
-        if (!session.conversation.lastMessageAt || session.conversation.lastMessageAt < session.activityAt) {
-            session.conversation.lastMessageAt = session.activityAt
+        if (session.message) {
+            if (holdCommit) await holdCommit()
+            messages.push(session.message)
+            if (!session.conversation.lastMessageAt || session.conversation.lastMessageAt < session.activityAt) {
+                session.conversation.lastMessageAt = session.activityAt
+            }
         }
+        if (session.employee) Object.assign(session.employee, session.employeeChanges)
         return result
     })
 
@@ -224,7 +268,6 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
         assert.equal((await send(adminTab, payload(conversation))).code, "CONVERSATION_NOT_FOUND")
     }
     assert.equal((await send(employeeTab, payload(adminPair))).code, "CONVERSATION_NOT_FOUND")
-    assert.equal((await send(adminTab, payload(teamConversation))).code, "CONFLICT")
     otherAdmin.isActive = false
     assert.equal((await send(adminTab, payload(adminPair))).code, "CONFLICT")
     otherAdmin.isActive = true
@@ -244,14 +287,14 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
 
     const response = { status() { return this }, json() { return this }, clearCookie() { return this } }
     const logout = AuthRouter.stack.find(layer => layer.route?.path === "/logout").route.stack[0].handle
-    async function racePermissionChange(change, check, tab = adminTab) {
+    async function racePermissionChange(change, check, tab = adminTab, conversation = mixed) {
         let release
         let entered
         const waiting = new Promise(resolve => { entered = resolve })
         const barrier = new Promise(resolve => { release = resolve })
         holdCommit = () => { entered(); return barrier }
         const count = messages.length
-        const sending = send(tab, payload(mixed))
+        const sending = send(tab, payload(conversation))
         await Promise.race([waiting, sending.then(() => { throw new Error("Send finished before the fixture held its commit") })])
         const changing = change()
         try {
@@ -262,9 +305,11 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
             holdCommit = undefined
             release()
         }
-        assert.equal((await sending).success, true)
+        const sent = await sending
+        assert.equal(sent.success, true)
         await changing
         assert.equal(messages.length, count + 1)
+        return sent.data
     }
     await racePermissionChange(
         () => logout({ app, cookies: { token: adminSecondTab.cookie.slice(6) } }, response),
@@ -283,15 +328,134 @@ test("direct messages authorize, commit, deduplicate and deliver over real socke
     assert.equal(organization.isActive, false)
     assert.ok(foreignTab.socket.connected)
 
+    organization.isActive = true
+    const groupAdmin = await open(admin)
+    const observerAdmin = await open(otherAdmin)
+    const member = await open(employee)
+    const memberSecondTab = await open(employee)
+    const otherTeamTab = await open(otherTeam)
+    const inactiveMember = makeFixtureUser("employee")
+    const inactiveTab = await open(inactiveMember)
+    const legacy = makeFixtureUser("employee")
+    legacy.teamJoinedAt = undefined
+    const legacyTab = await open(legacy)
+    function makeFixtureUser(role) {
+        const user = makeUser(role)
+        users.push(user)
+        return user
+    }
+    inactiveMember.isActive = false
+    teammate.teamJoinedAt = new Date(Date.now() + 10000)
+    const groupPayload = payload(teamConversation, "Team history")
+    const groupDeliveries = [groupAdmin, observerAdmin, member, memberSecondTab].map(tab =>
+        once(tab.socket, "chat:message", { signal: AbortSignal.timeout(2000) }))
+    const [firstGroup, teamRetry] = await Promise.all([send(member, groupPayload), send(memberSecondTab, groupPayload)])
+    await Promise.all(groupDeliveries)
+    assert.equal(firstGroup.success, true)
+    assert.equal(Date.parse(firstGroup.data.createdAt), teammate.teamJoinedAt.getTime() + 1)
+    assert.deepEqual(teamRetry, firstGroup)
+    for (const tab of [groupAdmin, observerAdmin, member, memberSecondTab]) {
+        assert.equal(tab.received.filter(row => same(row.message._id, firstGroup.data._id)).length, 1)
+    }
+    for (const tab of [otherTeamTab, inactiveTab, legacyTab]) {
+        assert.deepEqual(tab.received, [])
+    }
+    assert.equal((await send(member, payload(destinationGroup))).code, "CONVERSATION_NOT_FOUND")
+    assert.equal((await send(legacyTab, payload(teamConversation))).code, "CONVERSATION_NOT_FOUND")
+    assert.equal((await send(groupAdmin, payload(foreignGroup))).code, "CONVERSATION_NOT_FOUND")
+    assert.equal((await send(inactiveTab, payload(teamConversation))).code, "FORBIDDEN")
+    revoked.add(jwt.decode(memberSecondTab.cookie.slice(6)).jti)
+    assert.equal((await send(memberSecondTab, payload(teamConversation))).code, "UNAUTHENTICATED")
+    const teammateTab = await open(teammate)
+    const teammateHistory = await fetch(url + "/api/chat/conversations/" + teamConversation._id + "/messages", {
+        headers: { cookie: teammateTab.cookie }
+    })
+    assert.ok((await teammateHistory.json()).data.some(message => same(message._id, firstGroup.data._id)))
+
+    // Simulate a clock behind the last logical timestamp, including a transfer at that exact boundary.
+    destinationGroup.lastMessageAt = new Date(Date.now() + 30000)
+    const beforeJoin = await racePermissionChange(
+        () => updateEmployee({
+            app, user: { organizationId: organization }, params: { employeeId: String(employee._id) },
+            body: { teamId: String(destinationGroup.teamId) }
+        }, response),
+        () => assert.ok(same(employee.teamId, team)),
+        groupAdmin, destinationGroup
+    )
+    assert.equal(employee.teamJoinedAt.toISOString(), beforeJoin.createdAt)
+    assert.equal(member.received.some(row => same(row.message._id, beforeJoin._id)), false)
+    assert.equal((await send(member, payload(teamConversation))).code, "CONVERSATION_NOT_FOUND")
+    const formerHistory = await fetch(url + "/api/chat/conversations/" + teamConversation._id + "/messages", {
+        headers: { cookie: member.cookie }
+    })
+    assert.equal(formerHistory.status, 404)
+    const chat = path => fetch(url + "/api/chat" + path, { headers: { cookie: member.cookie } }).then(res => res.json())
+    const destinationPath = "/conversations/" + destinationGroup._id
+    const emptySummary = (await chat("/conversations")).data.find(row => same(row._id, destinationGroup._id))
+    assert.equal(emptySummary.preview, null)
+    assert.equal(emptySummary.lastMessageAt, null)
+    assert.equal(emptySummary.unreadCount, 0)
+    assert.deepEqual((await chat(destinationPath + "/messages")).data, [])
+    const viewingAdmin = await fetch(url + "/api/chat" + destinationPath + "/messages", {
+        headers: { cookie: groupAdmin.cookie }
+    })
+    assert.deepEqual((await viewingAdmin.json()).data.map(row => row._id), [beforeJoin._id])
+    const receivedAfterJoin = once(member.socket, "chat:message", { signal: AbortSignal.timeout(2000) })
+    const afterJoin = await send(groupAdmin, payload(destinationGroup))
+    assert.equal(afterJoin.success, true)
+    assert.equal(Date.parse(afterJoin.data.createdAt), Date.parse(beforeJoin.createdAt) + 1)
+    assert.equal((await receivedAfterJoin)[0]._id, afterJoin.data._id)
+    assert.equal(memberSecondTab.received.length, 1)
+    assert.deepEqual((await chat(destinationPath + "/messages?limit=1")).data.map(row => row._id), [afterJoin.data._id])
+    const summary = (await chat("/conversations")).data.find(row => same(row._id, destinationGroup._id))
+    assert.equal(summary.preview._id, afterJoin.data._id)
+    assert.equal(summary.lastMessageAt, afterJoin.data.createdAt)
+    assert.equal(summary.unreadCount, 1)
+    const unreadBeforeRead = (await chat("/unread-counts")).data.total
+    const markRead = messageId => fetch(url + "/api/chat" + destinationPath + "/read-state", {
+        method: "PUT", headers: { cookie: member.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ messageId })
+    })
+    assert.equal((await markRead(beforeJoin._id)).status, 404)
+    assert.equal((await markRead(afterJoin.data._id)).status, 200)
+    assert.equal((await chat("/conversations")).data.find(row => same(row._id, destinationGroup._id)).unreadCount, 0)
+    assert.equal((await chat("/unread-counts")).data.total, unreadBeforeRead - 1)
+
+    await racePermissionChange(
+        () => updateTeam({
+            app, user: { organizationId: organization }, params: { id: String(destinationGroup.teamId) },
+            body: { isActive: false }
+        }, response),
+        () => assert.equal(teams[1].isActive, true),
+        groupAdmin, destinationGroup
+    )
+    assert.equal((await send(groupAdmin, payload(destinationGroup))).code, "CONFLICT")
+    assert.equal((await chat(destinationPath + "/messages")).data.length, 2)
+
+    const formerTeamMessage = await racePermissionChange(
+        () => logout({ app, cookies: { token: teammateTab.cookie.slice(6) } }, response),
+        () => assert.equal(revoked.has(jwt.decode(teammateTab.cookie.slice(6)).jti), false),
+        groupAdmin, teamConversation
+    )
+    assert.equal(member.received.some(row => same(row.message._id, formerTeamMessage._id)), false)
+    const failedGroupCount = messages.length
+    failWrite = true
+    assert.equal((await send(groupAdmin, payload(teamConversation))).code, "SEND_FAILED")
+    failWrite = false
+    assert.equal(messages.length, failedGroupCount)
+    assert.ok(groupAdmin.received.every(row => row.committed))
+
     const foreignPeer = makeUser("employee", otherOrg)
     users.push(foreignPeer)
     const rateConversation = direct(foreign, foreignPeer, otherOrg)
     conversations.push(rateConversation)
     const foreignSecondTab = await open(foreign)
     const retried = payload(rateConversation)
+    const groupRetry = payload(foreignGroup)
     for (let index = 0; index < 20; index++) {
-        assert.equal((await send(index % 2 ? foreignTab : foreignSecondTab, retried)).success, true)
+        assert.equal((await send(index % 2 ? foreignTab : foreignSecondTab, index % 2 ? retried : groupRetry)).success, true)
     }
     assert.equal((await send(foreignSecondTab, retried)).code, "RATE_LIMITED")
     assert.equal(messages.filter(row => same(row.conversationId, rateConversation._id)).length, 1)
+    assert.equal(messages.filter(row => same(row.conversationId, foreignGroup._id)).length, 1)
 })

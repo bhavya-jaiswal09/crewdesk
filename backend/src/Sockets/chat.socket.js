@@ -6,7 +6,7 @@ const { User } = require("../Models/User.schema")
 const { AppError } = require("../Utils/AppError")
 const { assertAccountActive, assertSessionActive, readSessionToken } = require("../Middlewares/isLoggedIn")
 const { assertOrganizationActive } = require("../Middlewares/isOrgActive")
-const { findDirectConversationForSend, isDirectParticipant, saveDirectMessage } = require("../Services/chat.service")
+const { canAccessTeam, findConversationForSend, isDirectParticipant, saveMessage } = require("../Services/chat.service")
 const { withChatLock } = require("../Utils/chatLock")
 
 const sendErrorCodes = {
@@ -36,7 +36,7 @@ async function authorizeSocket(socket) {
     return user
 }
 
-function validateDirectMessage(payload) {
+function validateMessage(payload) {
     const fields = ["conversationId", "content", "clientMessageId"]
     if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
         Object.keys(payload).some(key => !fields.includes(key))) {
@@ -55,9 +55,21 @@ function validateDirectMessage(payload) {
     return { conversationId, content: content.trim(), clientMessageId: clientMessageId.toLowerCase() }
 }
 
-async function deliverDirectMessage(io, conversation, message) {
-    for (const participant of [conversation.participantAId, conversation.participantBId]) {
-        const sockets = io.sockets.adapter.rooms.get("user:" + participant)
+async function deliverMessage(io, conversation, message) {
+    const userIds = new Set()
+    if (conversation.type === "direct") {
+        userIds.add(String(conversation.participantAId))
+        userIds.add(String(conversation.participantBId))
+    } else {
+        const sockets = io.sockets.adapter.rooms.get("organization:" + conversation.organizationId)
+        for (const socketId of sockets ?? []) {
+            const candidate = io.sockets.sockets.get(socketId)
+            if (candidate) userIds.add(candidate.data.userId)
+        }
+    }
+
+    for (const userId of userIds) {
+        const sockets = io.sockets.adapter.rooms.get("user:" + userId)
         for (const socketId of sockets ?? []) {
             const recipient = io.sockets.sockets.get(socketId)
             if (!recipient?.connected) continue
@@ -69,8 +81,12 @@ async function deliverDirectMessage(io, conversation, message) {
                 continue
             }
             if (recipient.connected && recipient.data.expiresAt > Date.now() &&
-                String(user.organizationId._id) === String(conversation.organizationId) &&
-                isDirectParticipant(conversation, user._id)) {
+                String(user.organizationId._id) === String(conversation.organizationId)) {
+                const canReceive = conversation.type === "direct"
+                    ? isDirectParticipant(conversation, user._id)
+                    : canAccessTeam(user, conversation.teamId) &&
+                        (user.role === "admin" || message.createdAt > user.teamJoinedAt)
+                if (!canReceive) continue
                 recipient.emit("chat:message", message)
             }
         }
@@ -146,19 +162,19 @@ function initializeSocket(server, frontendOrigin) {
         socket.on("chat:send", async (payload, acknowledge) => {
             if (typeof acknowledge !== "function") return
             try {
-                const { conversationId, content, clientMessageId } = validateDirectMessage(payload)
+                const { conversationId, content, clientMessageId } = validateMessage(payload)
                 countSend(socket.data.userId)
                 await withChatLock(socket.data.organizationId, async () => {
                     const user = await authorizeSocket(socket)
                     if (!socket.connected) throw new AppError(401, "Chat connection closed")
-                    const conversation = await findDirectConversationForSend(user, conversationId)
+                    const conversation = await findConversationForSend(user, conversationId)
                     if (socket.data.expiresAt <= Date.now()) throw new AppError(401, "Please log in again")
-                    const { message, created } = await saveDirectMessage(conversation, user._id, content, clientMessageId)
+                    const { message, created } = await saveMessage(conversation, user._id, content, clientMessageId)
                     const data = {
                         _id: message._id, conversationId: message.conversationId, senderId: message.senderId,
                         content: message.content, clientMessageId: message.clientMessageId, createdAt: message.createdAt
                     }
-                    if (created) await deliverDirectMessage(io, conversation, data)
+                    if (created) await deliverMessage(io, conversation, data)
                     if (socket.data.expiresAt <= Date.now()) throw new AppError(401, "Please log in again")
                     acknowledge({ success: true, data })
                 })

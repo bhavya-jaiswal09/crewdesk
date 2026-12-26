@@ -1,4 +1,5 @@
 const { withChatLock } = require("../Utils/chatLock")
+const { getTeamJoinBoundary } = require("../Services/chat.service")
 const mongoose = require("mongoose")
 const { Team } = require("../Models/Team.schema")
 const {AppError} = require("../Utils/AppError")
@@ -221,18 +222,21 @@ const createEmployee = async (req, res) => {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10)
-    const createdEmployee = await mongoose.connection.transaction(async (session) => {
-        const team = await lockOrganizationTeam(teamId, organizationId, session)
-        return createManagedUser({
-            password: hashedPassword,
-            name,
-            email,
-            role: "employee",
-            organizationId,
-            teamId: team._id,
-            teamJoinedAt: new Date()
-        }, session)
-    }, relationshipTransaction)
+    const createdEmployee = await withChatLock(organizationId, () =>
+        mongoose.connection.transaction(async (session) => {
+            const team = await lockOrganizationTeam(teamId, organizationId, session)
+            const teamJoinedAt = await getTeamJoinBoundary(organizationId, team._id, session)
+            return createManagedUser({
+                password: hashedPassword,
+                name,
+                email,
+                role: "employee",
+                organizationId,
+                teamId: team._id,
+                teamJoinedAt
+            }, session)
+        }, relationshipTransaction)
+    )
 
     res.status(201).json({
         message: "Employee (" + name + ") created successfully",
@@ -391,7 +395,7 @@ const updateEmployee = async (req, res) => {
             const changes = {}
             if (moving) {
                 changes.teamId = team._id
-                changes.teamJoinedAt = new Date()
+                changes.teamJoinedAt = await getTeamJoinBoundary(organizationId, team._id, session)
             }
             if (isActive !== undefined) changes.isActive = isActive
             if (!moving && isActive === undefined) return { employee: current, moving }

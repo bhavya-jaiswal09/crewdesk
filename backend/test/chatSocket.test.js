@@ -13,6 +13,7 @@ const { initializeSocket, authorizeSocket } = require("../src/Sockets/chat.socke
 const { RevokedSession } = require("../src/Models/RevokedSession.schema")
 const { AuthRouter } = require("../src/Routes/auth.routes")
 const { Team } = require("../src/Models/Team.schema")
+const { Conversation } = require("../src/Models/Conversation.schema")
 const { Task } = require("../src/Models/Task.schema")
 const { Organization } = require("../src/Models/Organization.schema")
 const adminController = require("../src/Controllers/admin.controller")
@@ -188,6 +189,11 @@ test("real Socket.IO connections use cookie identity, origin checks and expiry c
 
     const response = { status() { return this }, json() { return this } }
     const destination = { _id: new mongoose.Types.ObjectId(), isActive: true, async save() {} }
+    t.mock.method(Conversation, "findOne", () => ({
+        select() { return this },
+        session() { return this },
+        async lean() { return null }
+    }))
     t.mock.method(Team, "findOneAndUpdate", async () => destination)
     t.mock.method(Team, "findOne", async () => destination)
     t.mock.method(Task, "exists", () => ({ session: async () => null }))
