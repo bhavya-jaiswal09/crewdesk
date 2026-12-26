@@ -1,5 +1,7 @@
 # CrewDesk V1 deployment checklist
 
+Use [the backend environment template](../backend/.env.example) for local setup. The frontend build requires no environment variables. For Vite development or preview, optionally set `CREWDESK_API_TARGET` to change the proxy target from `http://localhost:8080`. The browser still uses same-origin URLs. Keep database URIs and JWT secrets in the backend environment.
+
 - Run one backend process. Chat permission locks and rate limits are in memory. Route account, organization, team and membership changes through that process.
 - Use a transaction-capable MongoDB replica set. Set `DB_URL` to the intended database and give the backend account permission to create required indexes.
 - Set `NODE_ENV=production`, `PORT`, a high-entropy `JWT_SECRET` and `FRONTEND_ORIGIN` to the exact HTTPS frontend origin. Configure `TRUST_PROXY` only with trusted proxy addresses or subnets. Keep the backend listener private when this is enabled. At the trusted edge, discard client-supplied forwarding headers and set them from the connection. Verify that Express uses the real client IP for rate limiting. [Express trust proxy guide](https://expressjs.com/en/guide/behind-proxies/)
@@ -37,3 +39,5 @@ npm.cmd test
 ```
 
 The browser test uses Vite preview, the isolated replica set and fixture accounts. It covers three viewport widths, dashboard mutations, chat recovery and cross-tab state. Set `CREWDESK_TEST_OPENSSL` to an absolute OpenSSL executable path to use a temporary HTTPS origin and WebSocket proxy. Chrome trusts only the temporary certificate public key for this run. The deployment proxy, certificate, client-IP forwarding and target MongoDB still require verification on the selected host.
+
+Leave `CREWDESK_TEST_SKIP_MUTATIONS` and `CREWDESK_TEST_SKIP_RECOVERY` unset for release checks. In the current test harness, the first flag bypasses dashboard mutations and the browser recovery and multi-tab scenarios. The second flag bypasses the final multi-tab logout assertions. The flags are intended for focused test runs.
